@@ -64,6 +64,20 @@ def _sentence_not_heading(text: str) -> bool:
     return len(words) >= 6 and bool(SENTENCE_END.search(text)) and bool(SENTENCE_VERB.search(text))
 
 
+def _numbered_list_positions(blocks: list[dict]) -> set[int]:
+    """Find consecutive explicit 1. / 2. paragraph runs and exclude the run."""
+    positions: set[int] = set()
+    run: list[int] = []
+    for block in blocks + [{"kind": "end", "text": ""}]:
+        if block.get("kind") == "paragraph" and BARE_LIST_NUMBER.match(block.get("text", "").strip()):
+            run.append(block["position"])
+            continue
+        if len(run) >= 2:
+            positions.update(run)
+        run = []
+    return positions
+
+
 def detect_structure(path: str | Path) -> DocumentStructure:
     raw = read_document(path)
     paragraphs = [b for b in raw if b["kind"] == "paragraph" and b["text"]]
@@ -102,13 +116,16 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         _, title_position, title_block = max(title_candidates, key=lambda item: (item[0], -item[1]))
         result.title = title_block["text"]
     first_content = next((i for i, block in enumerate(usable)
-                          if _section_kind(block["text"], FRONT) or CHAPTER.match(block["text"])), len(usable))
+                          if _section_kind(block["text"], FRONT) or CHAPTER.match(block["text"])
+                          or _heading_style(block.get("style_name", ""))), 0)
+    cover_positions = {block["position"] for block in usable[:first_content]}
     result.cover_lines = sum(1 for block in usable[:first_content]
-                             if block["position"] != title_position)
+                             if block["position"] != title_position for _ in block["text"].splitlines())
     # A marker and its immediately following centered/bold short title are one
     # logical heading. Both source paragraph positions remain attached.
     merged_chapters: dict[int, tuple[str, list[int]]] = {}
     consumed: set[int] = set()
+    numbered_list_positions = _numbered_list_positions(raw)
     for index, block in enumerate(raw):
         if block["kind"] != "paragraph" or not block["text"].strip() or not CHAPTER_MARKER.fullmatch(block["text"].strip()):
             continue
@@ -132,7 +149,11 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             result.back_matter.append(Section(text, back_kind, block["position"]))
         if block["kind"] != "paragraph" or block.get("in_table"):
             continue
+        if block["position"] in cover_positions:
+            continue
         if block["position"] in consumed:
+            continue
+        if block["position"] in numbered_list_positions and not _heading_style(block.get("style_name", "")):
             continue
         if block["position"] == title_position:
             continue
@@ -146,7 +167,8 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         is_heading_style = _heading_style(style_name) or style_name.lower() == "title"
         if (BARE_LIST_NUMBER.match(text) and not is_heading_style and not facts.get("bold")):
             continue
-        if _sentence_not_heading(text) and not is_heading_style:
+        if (_sentence_not_heading(text) and not is_heading_style
+                and (not facts.get("bold") or len(text.split()) >= 12)):
             continue
         if (facts.get("numbered") or style_name.lower().startswith(("list", "bullet", "number"))) and SENTENCE_END.search(text):
             continue

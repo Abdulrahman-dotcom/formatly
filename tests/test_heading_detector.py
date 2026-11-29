@@ -32,6 +32,18 @@ def test_bare_number_list_is_not_a_chapter_but_heading_style_is(tmp_path):
     doc.save(path)
     structure = detect_structure(path)
     assert [h.text for h in structure.headings] == ["1. Introduction"]
+    assert [h.text for h in structure.chapters] == ["1. Introduction"]
+
+
+def test_consecutive_bold_bare_number_paragraphs_are_a_list(tmp_path):
+    path = tmp_path / "bold-numbered-list.docx"
+    doc = Document()
+    for text in ("1. Overview", "2. Scope", "3. Goals"):
+        paragraph = doc.add_paragraph(text)
+        paragraph.runs[0].bold = True
+    doc.save(path)
+    structure = detect_structure(path)
+    assert structure.headings == []
     assert structure.chapters == []
 
 
@@ -58,11 +70,27 @@ def test_low_confidence_is_only_needs_review_and_serialized(tmp_path):
     assert "Needs review:" in build_report(structure)
 
 
+def test_bold_short_sentence_can_remain_a_candidate_but_long_emphasis_is_not(tmp_path):
+    path = tmp_path / "bold-sentences.docx"
+    doc = Document()
+    short = doc.add_paragraph("The system shall work for students.")
+    short.runs[0].bold = True
+    long = doc.add_paragraph(
+        "It is very important to note that every student record must be backed up regularly, and this applies to all departments.")
+    long.runs[0].bold = True
+    doc.save(path)
+    structure = detect_structure(path)
+    assert any(h.text == "The system shall work for students." for h in structure.headings + structure.needs_review)
+    assert not any(h.text == long.text for h in structure.headings + structure.needs_review)
+
+
 def test_cover_lines_are_not_headings(tmp_path):
     path = tmp_path / "cover.docx"
     doc = Document()
     title = doc.add_paragraph("A Project Title")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     title.runs[0].bold = True
+    title.runs[0].font.size = Pt(22)
     for line in ("A PROJECT SUBMITTED TO THE DEPARTMENT OF COMPUTER SCIENCE", "BY", "SAMPLE STUDENT", "JUNE 2026"):
         p = doc.add_paragraph(line)
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -109,6 +137,9 @@ def test_unnumbered_prominence_ranks_levels(tmp_path):
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     title.runs[0].bold = True
     title.runs[0].font.size = Pt(22)
+    for _ in range(4):
+        body = doc.add_paragraph("This paragraph contains ordinary content and establishes the regular body font size.")
+        body.runs[0].font.size = Pt(10)
     for label, size in (("Introduction", 16), ("Background", 14), ("Details", 12)):
         p = doc.add_paragraph(label)
         p.runs[0].bold = True
@@ -241,32 +272,49 @@ def test_messy_samples_if_present():
     assert detected
 
 
-def test_answer_key_counts_for_each_available_sample():
+@pytest.mark.parametrize(("filename", "expected"), [
+    ("sample-a-clean-heading-styles.docx", (5, (5, 17, 4), 7, 2,
+        ["REFERENCES", "APPENDIX A: Sample Source Code"], None,
+        "Design and Implementation of an Online Student Result Management System")),
+    ("sample-b-fake-headings-bold-only.docx", (5, (5, 17, 4), 7, 2,
+        ["REFERENCES", "APPENDIX A"], 4,
+        "Design and Implementation of an Online Student Result Management System")),
+    ("sample-c-very-messy.docx", (5, (5, 15, 2), 6, 2, ["References:"], None,
+        "Design and Implementation of an Online Student Result Management System")),
+    ("sample-d-short-seminar-report.docx", (0, (4, 0, 0), 1, 0, ["References"], None,
+        "Effects of Social Media on Student Study Habits")),
+])
+def test_answer_key_counts_for_each_available_sample(filename, expected):
     folder = Path(__file__).parents[1] / "samples" / "messy"
-    expected = {
-        "sample-a-clean-heading-styles.docx": (5, (5, 17, 4), 7, 2,
-            ["REFERENCES", "APPENDIX A"]),
-        "sample-b-fake-headings-bold-only.docx": (5, (5, 17, 4), 7, 2,
-            ["REFERENCES", "APPENDIX A"]),
-        "sample-c-very-messy.docx": (5, (5, 15, 2), 6, 2, ["References:"]),
-        "sample-d-short-seminar-report.docx": (0, (4, 0, 0), 1, 0, ["References"]),
-    }
-    for filename, wanted in expected.items():
-        path = folder / filename
-        if not path.exists():
-            continue
-        structure = detect_structure(path)
-        actual = (len(structure.chapters),
-                  tuple(sum(h.level == level for h in structure.headings) for level in (1, 2, 3)),
-                  len(structure.front_matter), len(structure.captions),
-                  [section.title for section in structure.back_matter])
-        assert actual == wanted, f"{filename}: {actual} != {wanted}"
-        assert not structure.needs_review or all(h.confidence < .6 for h in structure.needs_review)
-        if filename.startswith("sample-c"):
-            assert not any(h.text.startswith("1. The system shall") for h in structure.headings + structure.needs_review)
-            excluded = ("It is very important to note that every student record must be backed up regularly, and this applies to all departments.",
-                        "The list of references used in this chapter appears at the end of the report, and the abstract summarises the key points.")
-            assert not any(h.text in excluded for h in structure.headings + structure.needs_review)
-        if filename.startswith("sample-b"):
-            heading_text = [h.text for h in structure.headings]
-            assert not any(text in heading_text for text in ("BY", "SAMPLE STUDENT", "JUNE 2026"))
+    path = folder / filename
+    if not path.exists():
+        pytest.skip(f"{path.name} is not available")
+    structure = detect_structure(path)
+    wanted_chapters, wanted_levels, wanted_front, wanted_captions, wanted_back, wanted_cover, wanted_title = expected
+    actual = (len(structure.chapters),
+              tuple(sum(h.level == level for h in structure.headings) for level in (1, 2, 3)),
+              len(structure.front_matter), len(structure.captions),
+              [section.title for section in structure.back_matter])
+    assert actual == (wanted_chapters, wanted_levels, wanted_front, wanted_captions, wanted_back)
+    assert structure.title is not None and structure.title.casefold() == wanted_title.casefold()
+    assert all(h.confidence >= .6 for h in structure.headings)
+    assert all(h.confidence < .6 for h in structure.needs_review)
+    assert len(structure.to_dict()["needs_review"]) == len(structure.needs_review)
+    assert f"Cover page: {structure.cover_lines} lines" in build_report(structure)
+    if wanted_cover is not None:
+        assert structure.cover_lines == wanted_cover
+    if filename.startswith("sample-b"):
+        lines = ("A PROJECT SUBMITTED TO THE DEPARTMENT OF COMPUTER SCIENCE", "BY", "SAMPLE STUDENT", "JUNE 2026")
+        headings = [h.text.casefold() for h in structure.headings + structure.needs_review]
+        assert not any(line.casefold() in text for line in lines for text in headings)
+    if filename.startswith("sample-c"):
+        trap_lines = (
+            "1. The system shall allow lecturers to upload results.",
+            "2. The system shall allow students to view their results.",
+            "3. The system shall keep a log of every change.",
+            "It is very important to note that every student record must be backed up regularly, and this applies to all departments.",
+            "The list of references used in this chapter appears at the end of the report, and the abstract summarises the key points.",
+            "2.2.1 Technology Acceptance Model", "CHAPTER SIX",
+        )
+        detected = [h.text for h in structure.headings + structure.needs_review]
+        assert not any(trap in text for trap in trap_lines for text in detected)

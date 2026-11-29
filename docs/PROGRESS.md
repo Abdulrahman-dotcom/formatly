@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 1, Heading detection
-- **Status:** Phase 1 detector refinements and sample regression tests are written; Python is unavailable here, so execution is pending.
+- **Status:** Phase 1 detector refinements now exclude cover paragraphs from heading detection; tests and sample assertions are written, but Python is unavailable here.
 - **Last updated:** 2026-11-30
-- **Last commit:** Refine Phase 1 heading detection rules
+- **Last commit:** Exclude cover content from heading detection
 
 ## Phase checklist
 
@@ -50,7 +50,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Known issues
 
 - Latest sample-driven changes have not been executed here because the configured Python interpreter is unavailable.
-- The answer-key regression asserts requested counts and back matter, with extra checks for sample B cover lines and sample C list/prose traps; full report comparison still needs a local run.
+- The answer-key regressions are parameterized so missing files skip individually. They assert requested counts, titles, back matter, sample B cover lines, and sample C list/prose/table traps; full report comparison still needs a local run.
 
 ## How to run
 
