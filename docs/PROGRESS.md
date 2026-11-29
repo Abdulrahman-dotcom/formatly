@@ -5,13 +5,13 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 1, Heading detection
-- **Status:** Not started
-- **Last updated:** (date and time)
-- **Last commit:** (short message)
+- **Status:** Implemented; automated checks are pending because no Python interpreter is installed in the workspace environment.
+- **Last updated:** 2026-11-29
+- **Last commit:** `9361eed` — Implement Phase 1 heading detection
 
 ## Phase checklist
 
-- [ ] 1. Heading detection
+- [x] 1. Heading detection
 - [ ] 2. Template loading (general academic template)
 - [ ] 3. Styles (margins, spacing, fonts, headings)
 - [ ] 4. Sections and page numbering
@@ -24,23 +24,29 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Done so far
 
-(List what works, one line each, with the file names.)
+- DOCX paragraph/table reader with formatting facts: `app/analysis/reader.py`.
+- JSON-ready structure records, scored heading detection and CLI report: `app/analysis/structure.py`, `app/analysis/heading_detector.py`.
+- Synthetic-document tests for heading signals, sections, captions, table exclusions, empty and invalid files: `tests/test_heading_detector.py`.
 
 ## In progress
 
-(What was being worked on, which files are half done, what is broken right now.)
+- Python test execution is blocked: the workspace `.venv` points to a removed Python 3.12 install and `py -0p` reports no installed interpreters.
 
 ## Next steps
 
-(The next 3 concrete tasks, in order.)
+- Run `pytest` after installing/restoring Python 3.11+ and project dependencies.
+- Run the CLI on at least three supplied `samples/messy/*.docx` files when available (the folder currently only has `.gitkeep`).
+- Review confidence thresholds against real documents and adjust based on observed output.
 
 ## Decisions made
 
-(Any choice made along the way and why, for example a library chosen or a rule adopted.)
+- Heading candidates at confidence 0.40–0.59 are retained and marked uncertain so the review report can expose borderline detections.
+- DOCX analysis uses python-docx and does not save or edit the source document.
 
 ## Known issues
 
-(Bugs, edge cases, files in `samples/` that fail.)
+- No `.docx` test samples are currently present; sample corpus test skips when empty.
+- Tests and CLI have not been executed because no Python interpreter is available.
 
 ## How to run
 
