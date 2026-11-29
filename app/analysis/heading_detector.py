@@ -57,6 +57,11 @@ def _heading_style(style_name: str) -> bool:
     return bool(re.match(r"heading\s*[1-9]", style_name, re.I))
 
 
+def _section_numbered(text: str) -> bool:
+    match = NUMBERED.match(text.strip())
+    return bool(match and "." in match.group(1))
+
+
 def _sentence_not_heading(text: str) -> bool:
     words = text.split()
     # Full prose sentences are not headings, even when a sentence happens to
@@ -101,7 +106,8 @@ def detect_structure(path: str | Path) -> DocumentStructure:
     title_candidates = []
     for block in before_chapter:
         text = block["text"].strip()
-        if block["word_count"] > 15 or _section_kind(text, FRONT) or _section_kind(text, BACK) or CAPTION.match(text):
+        if (block["word_count"] > 15 or NUMBERED.match(text) or CHAPTER.match(text)
+                or _section_kind(text, FRONT) or _section_kind(text, BACK) or CAPTION.match(text)):
             continue
         larger = bool(body_size and block["font_size"] and block["font_size"] > body_size)
         centered = block["centered"]
@@ -117,10 +123,13 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         result.title = title_block["text"]
     first_content = next((i for i, block in enumerate(usable)
                           if _section_kind(block["text"], FRONT) or CHAPTER.match(block["text"])
-                          or _heading_style(block.get("style_name", ""))), 0)
-    cover_positions = {block["position"] for block in usable[:first_content]}
-    result.cover_lines = sum(1 for block in usable[:first_content]
-                             if block["position"] != title_position for _ in block["text"].splitlines())
+                          or _heading_style(block.get("style_name", ""))), None)
+    cover_prefix = usable[:first_content] if first_content is not None else []
+    cover_positions = {block["position"] for block in cover_prefix if not _section_numbered(block["text"])}
+    result.cover_page_lines = [line for block in cover_prefix
+                               if block["position"] != title_position and not _section_numbered(block["text"])
+                               for line in block["text"].splitlines()]
+    result.cover_lines = len(result.cover_page_lines)
     # A marker and its immediately following centered/bold short title are one
     # logical heading. Both source paragraph positions remain attached.
     merged_chapters: dict[int, tuple[str, list[int]]] = {}
@@ -131,7 +140,11 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             continue
         following = next((candidate for candidate in raw[index + 1:]
                           if candidate["kind"] == "paragraph" and candidate["text"].strip()), None)
-        if following and following["word_count"] <= 8 and (following.get("centered") or following.get("bold")):
+        has_no_number = not NUMBERED.match(following["text"].strip()) if following else False
+        title_looks_chapter_like = bool(following and (following.get("all_caps") or
+                                                       (block.get("centered") and following.get("centered"))))
+        if (following and following["word_count"] <= 8 and has_no_number
+                and title_looks_chapter_like):
             merged_chapters[block["position"]] = (f"{block['text'].strip()}: {following['text'].strip()}",
                                                    [block["position"], following["position"]])
             consumed.add(following["position"])
@@ -215,9 +228,35 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             result.needs_review.append(heading)
         else:
             result.headings.append(heading)
-    # In unnumbered reports, rank visual heading looks by size, bold and capitals.
-    has_structured_levels = any(heading_level(h.text) for h in result.headings)
-    if not has_structured_levels and result.headings:
+    raw_by_position = {block["position"]: block for block in raw}
+    result.chapters = [heading for heading in result.headings
+                       if heading.level == 1 and (CHAPTER.match(heading.text) or
+                           any(b["position"] == heading.position and _heading_style(b.get("style_name", ""))
+                               for b in raw))]
+    if result.chapters:
+        previous: Heading | None = None
+        for heading in result.headings:
+            facts = raw_by_position.get(heading.position, {})
+            style_name = facts.get("style_name", "")
+            explicit_level = heading_level(heading.text)
+            if CHAPTER.match(heading.text) or _heading_style(style_name) and style_name.lower().endswith("1"):
+                heading.level = 1
+            elif explicit_level:
+                heading.level = explicit_level
+            elif _heading_style(style_name):
+                match = re.search(r"(\d+)$", style_name)
+                heading.level = min(int(match.group(1)), 3) if match else 2
+            else:
+                previous_facts = raw_by_position.get(previous.position, {}) if previous else {}
+                previous_size = previous_facts.get("font_size") if previous_facts else None
+                current_size = facts.get("font_size")
+                is_smaller = bool(previous and previous.level == 2 and previous_size and current_size
+                                  and current_size < previous_size)
+                heading.level = 3 if previous and previous.level == 2 and (facts.get("italic") or is_smaller) else 2
+            previous = heading
+    # With neither chapter headings nor numbered headings, rank distinct visual looks.
+    has_numbered_headings = any(heading_level(h.text) for h in result.headings)
+    if not result.chapters and not has_numbered_headings and result.headings:
         looks = sorted({(next((b.get("font_size") for b in raw if b["position"] == h.position), None) or 0,
                          bool(next((b.get("bold") for b in raw if b["position"] == h.position), False)),
                          bool(next((b.get("all_caps") for b in raw if b["position"] == h.position), False)))
@@ -227,10 +266,6 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             facts = next(b for b in raw if b["position"] == heading.position)
             look = (facts.get("font_size") or 0, bool(facts.get("bold")), bool(facts.get("all_caps")))
             heading.level = levels[look]
-    result.chapters = [heading for heading in result.headings
-                       if heading.level == 1 and (CHAPTER.match(heading.text) or
-                           any(b["position"] == heading.position and _heading_style(b.get("style_name", ""))
-                               for b in raw))]
     return result
 
 
@@ -250,9 +285,33 @@ def build_report(structure: DocumentStructure) -> str:
     return "\n".join(lines)
 
 
+def build_debug_listing(structure: DocumentStructure) -> str:
+    """Format optional per-item diagnostics without changing the regular report."""
+    lines = ["Detected headings:"]
+    if structure.headings:
+        lines.extend(f"L{heading.level} | {heading.confidence:.2f} | {heading.text} | "
+                     f"{', '.join(heading.reasons) or 'no recorded reasons'}"
+                     for heading in structure.headings)
+    else:
+        lines.append("- none")
+    lines.append("Cover page lines:")
+    lines.extend(f"- {line}" for line in structure.cover_page_lines)
+    if not structure.cover_page_lines:
+        lines.append("- none")
+    lines.append("Needs review:")
+    lines.extend(f"- {heading.text} | {heading.confidence:.2f} | "
+                 f"{', '.join(heading.reasons) or 'no recorded reasons'}"
+                 for heading in structure.needs_review)
+    if not structure.needs_review:
+        lines.append("- none")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Detect headings in a .docx project write-up")
     parser.add_argument("document", type=Path)
+    parser.add_argument("--list", action="store_true", dest="list_items",
+                        help="list each detected heading, cover line, and needs-review item")
     args = parser.parse_args(argv)
     try:
         structure = detect_structure(args.document)
@@ -263,6 +322,8 @@ def main(argv: list[str] | None = None) -> int:
     output_path = output_dir / f"{args.document.stem}.json"
     output_path.write_text(json.dumps(structure.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
     print(build_report(structure))
+    if args.list_items:
+        print(build_debug_listing(structure))
     print(f"JSON written to: {output_path}")
     return 0
 

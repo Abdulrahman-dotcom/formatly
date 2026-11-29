@@ -5,8 +5,9 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt
 
-from app.analysis.heading_detector import build_report, detect_structure, heading_level
+from app.analysis.heading_detector import build_debug_listing, build_report, detect_structure, heading_level
 from app.analysis.reader import read_document
+from app.analysis.structure import DocumentStructure, Heading
 
 
 def test_numbered_heading_levels():
@@ -57,6 +58,21 @@ def test_bold_numbered_decimal_remains_level_two(tmp_path):
     assert [(h.text, h.level) for h in structure.headings] == [("1.1 Background", 2)]
 
 
+def test_section_numbered_heading_is_not_cover_content(tmp_path):
+    path = tmp_path / "number-before-abstract.docx"
+    doc = Document()
+    title = doc.add_paragraph("Project Title")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title.runs[0].font.size = Pt(20)
+    heading = doc.add_paragraph("1.1 Background")
+    heading.runs[0].bold = True
+    doc.add_paragraph("Abstract")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert [(h.text, h.level) for h in structure.headings] == [("1.1 Background", 2)]
+    assert "1.1 Background" not in structure.cover_page_lines
+
+
 def test_low_confidence_is_only_needs_review_and_serialized(tmp_path):
     path = tmp_path / "review.docx"
     doc = Document()
@@ -73,6 +89,9 @@ def test_low_confidence_is_only_needs_review_and_serialized(tmp_path):
 def test_bold_short_sentence_can_remain_a_candidate_but_long_emphasis_is_not(tmp_path):
     path = tmp_path / "bold-sentences.docx"
     doc = Document()
+    title = doc.add_paragraph("Project Title")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title.runs[0].font.size = Pt(20)
     short = doc.add_paragraph("The system shall work for students.")
     short.runs[0].bold = True
     long = doc.add_paragraph(
@@ -130,6 +149,33 @@ def test_separate_chapter_marker_and_title_merge_but_keep_positions(tmp_path):
     assert len(structure.chapters) == 1
 
 
+def test_chapter_marker_does_not_merge_with_mixed_case_left_bold_line(tmp_path):
+    path = tmp_path / "chapter-followed-by-heading.docx"
+    doc = Document()
+    doc.add_paragraph("CHAPTER ONE")
+    following = doc.add_paragraph("Bold-only heading")
+    following.runs[0].bold = True
+    doc.add_paragraph("This longer paragraph provides body text after the independent heading.")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert [h.text for h in structure.headings] == ["CHAPTER ONE", "Bold-only heading"]
+    assert [h.positions for h in structure.headings] == [[0], [1]]
+
+
+def test_unnumbered_bold_caps_inside_chapters_is_level_two(tmp_path):
+    path = tmp_path / "caps-heading-in-chapter.docx"
+    doc = Document()
+    doc.add_paragraph("CHAPTER ONE", style="Heading 1")
+    doc.add_paragraph("1.1 Background")
+    scope = doc.add_paragraph("SCOPE OF THE STUDY")
+    scope.runs[0].bold = True
+    doc.add_paragraph("CHAPTER TWO", style="Heading 1")
+    doc.save(path)
+    structure = detect_structure(path)
+    scope_heading = next(h for h in structure.headings if h.text == "SCOPE OF THE STUDY")
+    assert scope_heading.level == 2
+
+
 def test_unnumbered_prominence_ranks_levels(tmp_path):
     path = tmp_path / "prominence.docx"
     doc = Document()
@@ -158,6 +204,20 @@ def test_heading_one_style_counts_as_chapter_without_chapter_word(tmp_path):
     structure = detect_structure(path)
     assert len(structure.chapters) == 1
     assert structure.chapters[0].text == "Introduction"
+
+
+def test_debug_listing_includes_headings_cover_and_needs_review():
+    structure = DocumentStructure(
+        headings=[Heading("Introduction", 1, 3, .84, ["bold text", "all caps"])],
+        needs_review=[Heading("Possible heading", 2, 7, .52, ["short line"], True)],
+        cover_lines=2,
+        cover_page_lines=["Submitted to the Department", "BY"],
+    )
+    output = build_debug_listing(structure)
+    assert "L1 | 0.84 | Introduction | bold text, all caps" in output
+    assert "- Submitted to the Department" in output
+    assert "- BY" in output
+    assert "- Possible heading | 0.52 | short line" in output
 
 
 @pytest.mark.parametrize("phrase", ["Abstract", "Acknowledgements", "List of Figures", "Appendices", "References"])
@@ -307,6 +367,7 @@ def test_answer_key_counts_for_each_available_sample(filename, expected):
         lines = ("A PROJECT SUBMITTED TO THE DEPARTMENT OF COMPUTER SCIENCE", "BY", "SAMPLE STUDENT", "JUNE 2026")
         headings = [h.text.casefold() for h in structure.headings + structure.needs_review]
         assert not any(line.casefold() in text for line in lines for text in headings)
+        assert "CHAPTER ONE: INTRODUCTION" in [h.text for h in structure.headings]
     if filename.startswith("sample-c"):
         trap_lines = (
             "1. The system shall allow lecturers to upload results.",
@@ -318,3 +379,6 @@ def test_answer_key_counts_for_each_available_sample(filename, expected):
         )
         detected = [h.text for h in structure.headings + structure.needs_review]
         assert not any(trap in text for trap in trap_lines for text in detected)
+        assert "CHAPTER ONE: INTRODUCTION" in [h.text for h in structure.headings]
+        assert "CHAPTER FIVE: SUMMARY, CONCLUSION AND RECOMMENDATIONS" in [
+            h.text for h in structure.headings]

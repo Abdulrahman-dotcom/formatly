@@ -53,6 +53,7 @@ class DocumentStructure:
     chapters: list[Heading] = field(default_factory=list)
     needs_review: list[Heading] = field(default_factory=list)
     cover_lines: int = 0
+    cover_page_lines: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {"title": self.title, "headings": [x.to_dict() for x in self.headings],
@@ -62,4 +63,5 @@ class DocumentStructure:
                 "captions": [x.to_dict() for x in self.captions],
                 "chapters": [x.to_dict() for x in self.chapters],
                 "needs_review": [x.to_dict() for x in self.needs_review],
-                "cover_lines": self.cover_lines}
+                "cover_lines": self.cover_lines,
+                "cover_page_lines": list(self.cover_page_lines)}

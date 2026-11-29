@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 1, Heading detection
-- **Status:** Phase 1 detector refinements now exclude cover paragraphs from heading detection; tests and sample assertions are written, but Python is unavailable here.
+- **Status:** Chapter-aware levels, narrower chapter merging, anchored cover exclusion, and optional CLI diagnostics are implemented with regression tests; Python is unavailable here.
 - **Last updated:** 2026-11-30
-- **Last commit:** Exclude cover content from heading detection
+- **Last commit:** Add chapter-aware heading levels and diagnostics
 
 ## Phase checklist
 
@@ -34,8 +34,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Next steps
 
-- Run `pytest -q` and the CLI for each file in `samples/messy/`; compare the four reports with `samples/answer-key/` and fix any remaining differences.
-- Review whether the merged chapter heading representation and cover line count match the intended downstream formatting data.
+- Run `pytest -q`, then run the CLI with and without `--list` for all four files in `samples/messy/`; compare the default reports with `samples/answer-key/` and inspect the diagnostics.
 
 ## Decisions made
 
@@ -46,6 +45,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Title candidates are early, short, visually prominent lines before the first chapter heading; detected title blocks are excluded from the heading list.
 - Bare `1.` style list items and sentence-like prose are excluded; separate chapter markers and short bold/centered titles are merged while retaining both paragraph positions.
 - Appendix labels and titled appendix variants are back matter; unnumbered headings are assigned levels by their distinct visual prominence.
+- Cover paragraphs are excluded only when a front matter or chapter anchor exists, and section-numbered paragraphs are retained as content candidates.
+- With chapter headings present, unnumbered headings default to level 2; visual ranking is reserved for documents without chapter or numbered headings.
+- `--list` prints per-heading confidence/reasons, cover page lines, and needs-review items while leaving the default report format unchanged.
 
 ## Known issues
 
