@@ -18,12 +18,18 @@ FRONT = {
 BACK = {"references", "bibliography", "appendix", "appendices"}
 CHAPTER = re.compile(r"^chapter\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[ivxlcdm]+)\b", re.I)
 NUMBERED = re.compile(r"^(\d+(?:\.\d+){0,2})\.?\s+\S")
+BARE_LIST_NUMBER = re.compile(r"^\d+\.\s+\S")
 CAPTION = re.compile(r"^(figure|table)\s+\d+(?:\.\d+)*\s*[:.\-]", re.I)
 SENTENCE_END = re.compile(r"[.!?][\"')\]]*$")
+CHAPTER_MARKER = re.compile(r"^chapter\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[ivxlcdm]+)\s*[:.\-]?\s*$", re.I)
+APPENDIX = re.compile(r"^appendix(?:\s+(?:[a-z]|\d+))?(?:\s*:\s*.*|\s+.+)?$", re.I)
+SENTENCE_VERB = re.compile(r"\b(?:shall|will|would|can|could|may|might|must|is|are|was|were|be|been|being|has|have|had|does|do|did|requires?|allows?|provides?|ensures?|contains?|includes?|uses?|means?)\b", re.I)
 
 
 def heading_level(text: str) -> int | None:
     """Return heading depth from common academic numbering patterns."""
+    if BARE_LIST_NUMBER.match(text.strip()):
+        return None
     match = NUMBERED.match(text.strip())
     if match:
         number = match.group(1)
@@ -38,10 +44,24 @@ def heading_level(text: str) -> int | None:
 def _section_kind(text: str, keywords: set[str]) -> str | None:
     """Match a short paragraph that consists only of a known section label."""
     value = text.strip()
-    if len(value.split()) > 5:
-        return None
     value = value[:-1].rstrip() if value.endswith(":") else value
-    return value.casefold() if value.casefold() in keywords else None
+    folded = value.casefold()
+    if folded in keywords:
+        return folded
+    if "appendix" in keywords and APPENDIX.fullmatch(value):
+        return "appendix"
+    return None
+
+
+def _heading_style(style_name: str) -> bool:
+    return bool(re.match(r"heading\s*[1-9]", style_name, re.I))
+
+
+def _sentence_not_heading(text: str) -> bool:
+    words = text.split()
+    # Full prose sentences are not headings, even when a sentence happens to
+    # be bold for emphasis. Word heading styles remain an explicit override.
+    return len(words) >= 6 and bool(SENTENCE_END.search(text)) and bool(SENTENCE_VERB.search(text))
 
 
 def detect_structure(path: str | Path) -> DocumentStructure:
@@ -61,7 +81,7 @@ def detect_structure(path: str | Path) -> DocumentStructure:
     # This also prevents a styled or visually prominent title becoming a heading.
     before_chapter = []
     for block in usable:
-        if heading_level(block["text"]) == 1 or CHAPTER.match(block["text"]):
+        if CHAPTER.match(block["text"]):
             break
         before_chapter.append(block)
     title_candidates = []
@@ -81,6 +101,23 @@ def detect_structure(path: str | Path) -> DocumentStructure:
     if title_candidates:
         _, title_position, title_block = max(title_candidates, key=lambda item: (item[0], -item[1]))
         result.title = title_block["text"]
+    first_content = next((i for i, block in enumerate(usable)
+                          if _section_kind(block["text"], FRONT) or CHAPTER.match(block["text"])), len(usable))
+    result.cover_lines = sum(1 for block in usable[:first_content]
+                             if block["position"] != title_position)
+    # A marker and its immediately following centered/bold short title are one
+    # logical heading. Both source paragraph positions remain attached.
+    merged_chapters: dict[int, tuple[str, list[int]]] = {}
+    consumed: set[int] = set()
+    for index, block in enumerate(raw):
+        if block["kind"] != "paragraph" or not block["text"].strip() or not CHAPTER_MARKER.fullmatch(block["text"].strip()):
+            continue
+        following = next((candidate for candidate in raw[index + 1:]
+                          if candidate["kind"] == "paragraph" and candidate["text"].strip()), None)
+        if following and following["word_count"] <= 8 and (following.get("centered") or following.get("bold")):
+            merged_chapters[block["position"]] = (f"{block['text'].strip()}: {following['text'].strip()}",
+                                                   [block["position"], following["position"]])
+            consumed.add(following["position"])
     for idx, block in enumerate(raw):
         text = block["text"].strip()
         if not text:
@@ -95,14 +132,22 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             result.back_matter.append(Section(text, back_kind, block["position"]))
         if block["kind"] != "paragraph" or block.get("in_table"):
             continue
+        if block["position"] in consumed:
+            continue
         if block["position"] == title_position:
             continue
         if front_kind or back_kind or CAPTION.match(text):
             continue
         facts = block
+        merged = merged_chapters.get(block["position"])
+        detected_text = merged[0] if merged else text
         numbering = heading_level(text)
         style_name = facts.get("style_name", "")
-        is_heading_style = bool(re.match(r"heading\s*[1-9]", style_name, re.I)) or style_name.lower() == "title"
+        is_heading_style = _heading_style(style_name) or style_name.lower() == "title"
+        if (BARE_LIST_NUMBER.match(text) and not is_heading_style and not facts.get("bold")):
+            continue
+        if _sentence_not_heading(text) and not is_heading_style:
+            continue
         if (facts.get("numbered") or style_name.lower().startswith(("list", "bullet", "number"))) and SENTENCE_END.search(text):
             continue
         short = facts["word_count"] <= 15
@@ -113,7 +158,7 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         if is_heading_style:
             score += .50; reasons.append("uses Word heading/title style")
         if numbering:
-            score += .42; reasons.append("matches academic chapter/numbering pattern")
+            score += .45; reasons.append("matches academic chapter/numbering pattern")
         if short:
             score += .16; reasons.append("short (15 words or fewer)")
         if no_period:
@@ -131,16 +176,39 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         score = min(score, 1.0)
         if score < .40:
             continue
-        if numbering:
+        if merged:
+            level = 1
+            score = max(score, .60)
+            reasons.append("chapter marker merged with following title line")
+        elif numbering:
             level = numbering
         elif is_heading_style:
             m = re.search(r"(\d+)$", style_name)
             level = min(int(m.group(1)), 3) if m else 1
         else:
             level = 2 if facts.get("font_size") and body_size and facts["font_size"] > body_size else 1
-        heading = Heading(text, level, facts["position"], round(score, 2), reasons, score < .60)
-        result.headings.append(heading)
-    result.chapters = [heading for heading in result.headings if heading.level == 1 and (heading_level(heading.text) == 1 or heading.text.lower().startswith("chapter "))]
+        heading = Heading(detected_text, level, facts["position"], round(score, 2), reasons, score < .60,
+                          merged[1] if merged else [facts["position"]])
+        if score < .60:
+            result.needs_review.append(heading)
+        else:
+            result.headings.append(heading)
+    # In unnumbered reports, rank visual heading looks by size, bold and capitals.
+    has_structured_levels = any(heading_level(h.text) for h in result.headings)
+    if not has_structured_levels and result.headings:
+        looks = sorted({(next((b.get("font_size") for b in raw if b["position"] == h.position), None) or 0,
+                         bool(next((b.get("bold") for b in raw if b["position"] == h.position), False)),
+                         bool(next((b.get("all_caps") for b in raw if b["position"] == h.position), False)))
+                        for h in result.headings}, reverse=True)
+        levels = {look: min(rank + 1, 3) for rank, look in enumerate(looks)}
+        for heading in result.headings:
+            facts = next(b for b in raw if b["position"] == heading.position)
+            look = (facts.get("font_size") or 0, bool(facts.get("bold")), bool(facts.get("all_caps")))
+            heading.level = levels[look]
+    result.chapters = [heading for heading in result.headings
+                       if heading.level == 1 and (CHAPTER.match(heading.text) or
+                           any(b["position"] == heading.position and _heading_style(b.get("style_name", ""))
+                               for b in raw))]
     return result
 
 
@@ -148,11 +216,12 @@ def build_report(structure: DocumentStructure) -> str:
     counts = {level: sum(h.level == level for h in structure.headings) for level in (1, 2, 3)}
     lines = ["Formatly structure report", f"Title: {structure.title or 'Not detected'}",
              f"Chapters: {len(structure.chapters)}", f"Headings: level 1: {counts[1]}, level 2: {counts[2]}, level 3: {counts[3]}",
+             f"Cover page: {structure.cover_lines} lines",
              "Front matter: " + (", ".join(s.title for s in structure.front_matter) or "none found"),
              "Back matter: " + (", ".join(s.title for s in structure.back_matter) or "none found"),
              f"Figures/tables: {len(structure.captions)} captions"]
-    uncertain = [h for h in structure.headings if h.uncertain]
-    lines.append("Uncertain items:")
+    uncertain = structure.needs_review
+    lines.append("Needs review:")
     lines.extend(f"- {h.text}: {', '.join(h.reasons) or 'weak heading signals'} (confidence {h.confidence:.2f})" for h in uncertain)
     if not uncertain:
         lines.append("- none")

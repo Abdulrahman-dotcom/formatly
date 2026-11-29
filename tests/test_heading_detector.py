@@ -5,7 +5,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt
 
-from app.analysis.heading_detector import detect_structure, heading_level
+from app.analysis.heading_detector import build_report, detect_structure, heading_level
 from app.analysis.reader import read_document
 
 
@@ -19,6 +19,114 @@ def test_numbered_heading_levels():
     assert heading_level("1.2.3 Title") == 3
     assert heading_level("1.2 Background of the Study") == 2
     assert heading_level("A normal sentence.") is None
+    assert heading_level("1. The system shall allow lecturers to upload results.") is None
+
+
+def test_bare_number_list_is_not_a_chapter_but_heading_style_is(tmp_path):
+    path = tmp_path / "numbered-list.docx"
+    doc = Document()
+    doc.add_paragraph("1. The system shall allow lecturers to upload results.")
+    doc.add_paragraph("2. Students can view their results online.")
+    doc.add_paragraph("3. Administrators may update records.")
+    doc.add_paragraph("1. Introduction", style="Heading 1")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert [h.text for h in structure.headings] == ["1. Introduction"]
+    assert structure.chapters == []
+
+
+def test_bold_numbered_decimal_remains_level_two(tmp_path):
+    path = tmp_path / "bold-numbered.docx"
+    doc = Document()
+    paragraph = doc.add_paragraph("1.1 Background")
+    paragraph.runs[0].bold = True
+    doc.save(path)
+    structure = detect_structure(path)
+    assert [(h.text, h.level) for h in structure.headings] == [("1.1 Background", 2)]
+
+
+def test_low_confidence_is_only_needs_review_and_serialized(tmp_path):
+    path = tmp_path / "review.docx"
+    doc = Document()
+    doc.add_paragraph("MAYBE A HEADING")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert structure.headings == []
+    assert len(structure.needs_review) == 1
+    assert structure.needs_review[0].confidence < .6
+    assert len(structure.to_dict()["needs_review"]) == 1
+    assert "Needs review:" in build_report(structure)
+
+
+def test_cover_lines_are_not_headings(tmp_path):
+    path = tmp_path / "cover.docx"
+    doc = Document()
+    title = doc.add_paragraph("A Project Title")
+    title.runs[0].bold = True
+    for line in ("A PROJECT SUBMITTED TO THE DEPARTMENT OF COMPUTER SCIENCE", "BY", "SAMPLE STUDENT", "JUNE 2026"):
+        p = doc.add_paragraph(line)
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.runs[0].bold = True
+    doc.add_paragraph("Certification")
+    doc.add_paragraph("CHAPTER ONE: INTRODUCTION", style="Heading 1")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert structure.cover_lines == 4
+    assert all(line not in [h.text for h in structure.headings] for line in (
+        "A PROJECT SUBMITTED TO THE DEPARTMENT OF COMPUTER SCIENCE", "BY", "SAMPLE STUDENT", "JUNE 2026"))
+
+
+@pytest.mark.parametrize("label", ["APPENDIX A", "Appendix B: Questionnaire", "APPENDIX 1",
+                                    "Appendices", "APPENDIX A: Sample Source Code"])
+def test_appendix_variants_are_back_matter_even_with_heading_style(tmp_path, label):
+    path = tmp_path / "appendix.docx"
+    doc = Document()
+    doc.add_paragraph(label, style="Heading 1")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert len(structure.back_matter) == 1
+    assert structure.back_matter[0].title == label
+    assert structure.headings == []
+
+
+def test_separate_chapter_marker_and_title_merge_but_keep_positions(tmp_path):
+    path = tmp_path / "split-chapter.docx"
+    doc = Document()
+    doc.add_paragraph("CHAPTER ONE")
+    title = doc.add_paragraph("INTRODUCTION")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    doc.save(path)
+    structure = detect_structure(path)
+    assert [(h.text, h.level) for h in structure.headings] == [("CHAPTER ONE: INTRODUCTION", 1)]
+    assert structure.headings[0].positions == [0, 1]
+    assert len(structure.chapters) == 1
+
+
+def test_unnumbered_prominence_ranks_levels(tmp_path):
+    path = tmp_path / "prominence.docx"
+    doc = Document()
+    title = doc.add_paragraph("Prominence Test Document")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title.runs[0].bold = True
+    title.runs[0].font.size = Pt(22)
+    for label, size in (("Introduction", 16), ("Background", 14), ("Details", 12)):
+        p = doc.add_paragraph(label)
+        p.runs[0].bold = True
+        p.runs[0].font.size = Pt(size)
+    doc.save(path)
+    structure = detect_structure(path)
+    assert [(h.text, h.level) for h in structure.headings] == [
+        ("Introduction", 1), ("Background", 2), ("Details", 3)]
+
+
+def test_heading_one_style_counts_as_chapter_without_chapter_word(tmp_path):
+    path = tmp_path / "styled-chapter.docx"
+    doc = Document()
+    doc.add_paragraph("Introduction", style="Heading 1")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert len(structure.chapters) == 1
+    assert structure.chapters[0].text == "Introduction"
 
 
 @pytest.mark.parametrize("phrase", ["Abstract", "Acknowledgements", "List of Figures", "Appendices", "References"])
@@ -131,3 +239,34 @@ def test_messy_samples_if_present():
         structure = detect_structure(path)
         detected = detected or bool(structure.headings)
     assert detected
+
+
+def test_answer_key_counts_for_each_available_sample():
+    folder = Path(__file__).parents[1] / "samples" / "messy"
+    expected = {
+        "sample-a-clean-heading-styles.docx": (5, (5, 17, 4), 7, 2,
+            ["REFERENCES", "APPENDIX A"]),
+        "sample-b-fake-headings-bold-only.docx": (5, (5, 17, 4), 7, 2,
+            ["REFERENCES", "APPENDIX A"]),
+        "sample-c-very-messy.docx": (5, (5, 15, 2), 6, 2, ["References:"]),
+        "sample-d-short-seminar-report.docx": (0, (4, 0, 0), 1, 0, ["References"]),
+    }
+    for filename, wanted in expected.items():
+        path = folder / filename
+        if not path.exists():
+            continue
+        structure = detect_structure(path)
+        actual = (len(structure.chapters),
+                  tuple(sum(h.level == level for h in structure.headings) for level in (1, 2, 3)),
+                  len(structure.front_matter), len(structure.captions),
+                  [section.title for section in structure.back_matter])
+        assert actual == wanted, f"{filename}: {actual} != {wanted}"
+        assert not structure.needs_review or all(h.confidence < .6 for h in structure.needs_review)
+        if filename.startswith("sample-c"):
+            assert not any(h.text.startswith("1. The system shall") for h in structure.headings + structure.needs_review)
+            excluded = ("It is very important to note that every student record must be backed up regularly, and this applies to all departments.",
+                        "The list of references used in this chapter appears at the end of the report, and the abstract summarises the key points.")
+            assert not any(h.text in excluded for h in structure.headings + structure.needs_review)
+        if filename.startswith("sample-b"):
+            heading_text = [h.text for h in structure.headings]
+            assert not any(text in heading_text for text in ("BY", "SAMPLE STUDENT", "JUNE 2026"))

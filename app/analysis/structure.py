@@ -24,6 +24,7 @@ class Heading:
     confidence: float
     reasons: list[str] = field(default_factory=list)
     uncertain: bool = False
+    positions: list[int] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -50,6 +51,8 @@ class DocumentStructure:
     back_matter: list[Section] = field(default_factory=list)
     captions: list[Block] = field(default_factory=list)
     chapters: list[Heading] = field(default_factory=list)
+    needs_review: list[Heading] = field(default_factory=list)
+    cover_lines: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {"title": self.title, "headings": [x.to_dict() for x in self.headings],
@@ -57,4 +60,6 @@ class DocumentStructure:
                 "front_matter": [x.to_dict() for x in self.front_matter],
                 "back_matter": [x.to_dict() for x in self.back_matter],
                 "captions": [x.to_dict() for x in self.captions],
-                "chapters": [x.to_dict() for x in self.chapters]}
+                "chapters": [x.to_dict() for x in self.chapters],
+                "needs_review": [x.to_dict() for x in self.needs_review],
+                "cover_lines": self.cover_lines}
