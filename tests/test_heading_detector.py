@@ -14,6 +14,8 @@ def test_numbered_heading_levels():
     assert heading_level("CHAPTER 1: Introduction") == 1
     assert heading_level("Chapter Two: Literature Review") == 1
     assert heading_level("1.0 INTRODUCTION") == 1
+    assert heading_level("2.0 Literature Review") == 1
+    assert heading_level("1.10 Results") == 2
     assert heading_level("1.2.3 Title") == 3
     assert heading_level("1.2 Background of the Study") == 2
     assert heading_level("A normal sentence.") is None
@@ -26,6 +28,39 @@ def test_section_keywords(tmp_path, phrase):
     structure = detect_structure(path)
     found = [s.title for s in structure.front_matter + structure.back_matter]
     assert found == [phrase]
+
+
+@pytest.mark.parametrize(("phrase", "expected_group"), [
+    ("Acknowledgement", "front"), ("Acknowledgements", "front"),
+    ("Acknowledgment", "front"), ("Acknowledgments", "front"),
+    ("Cover Page", "front"), ("Title Page", "front"),
+    ("Certification", "front"), ("Approval", "front"),
+    ("Declaration", "front"), ("Dedication", "front"), ("Abstract", "front"),
+    ("Table of Contents", "front"), ("List of Figures", "front"),
+    ("List of Tables", "front"), ("List of Abbreviation", "front"),
+    ("List of Abbreviations", "front"), ("References", "back"),
+    ("Bibliography", "back"), ("Appendix", "back"), ("Appendices", "back"),
+])
+@pytest.mark.parametrize("case_variant", [lambda value: value, lambda value: value.swapcase()])
+def test_all_section_keyword_variants_are_case_insensitive(tmp_path, phrase, expected_group, case_variant):
+    path = tmp_path / "keyword.docx"
+    doc = Document()
+    doc.add_paragraph(case_variant(phrase) + ":")
+    doc.save(path)
+    structure = detect_structure(path)
+    selected = structure.front_matter if expected_group == "front" else structure.back_matter
+    other = structure.back_matter if expected_group == "front" else structure.front_matter
+    assert len(selected) == 1
+    assert not other
+
+
+def test_long_sentence_containing_references_is_not_back_matter(tmp_path):
+    path = tmp_path / "sentence.docx"
+    doc = Document()
+    doc.add_paragraph("This paragraph discusses references to the earlier findings and explains the results in detail.")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert structure.back_matter == []
 
 
 def test_detects_real_fake_caps_and_captions(tmp_path):
@@ -52,6 +87,21 @@ def test_detects_real_fake_caps_and_captions(tmp_path):
     assert all("table" not in h.text.lower() for h in structure.headings)
     assert len(structure.captions) == 1
     assert any(b["kind"] == "table" for b in read_document(path))
+
+
+def test_bold_large_noncentered_first_line_is_title_not_heading(tmp_path):
+    path = tmp_path / "bold-title.docx"
+    doc = Document()
+    title = doc.add_paragraph("A Bold Project Title")
+    title.runs[0].bold = True
+    title.runs[0].font.size = Pt(16)
+    doc.add_paragraph("This ordinary body paragraph uses the normal document font size.")
+    doc.add_paragraph("CHAPTER ONE", style="Heading 1")
+    doc.add_paragraph("Chapter content continues here with more than enough text to be body prose.")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert structure.title == "A Bold Project Title"
+    assert "A Bold Project Title" not in [heading.text for heading in structure.headings]
 
 
 def test_empty_document_is_valid(tmp_path):

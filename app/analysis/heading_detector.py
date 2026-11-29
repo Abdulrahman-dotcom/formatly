@@ -9,10 +9,13 @@ from pathlib import Path
 from app.analysis.reader import read_document
 from app.analysis.structure import Block, DocumentStructure, Heading, Section
 
-FRONT = ("cover page", "title page", "certification", "approval", "declaration", "dedication",
-         "acknowledgement", "acknowledgment", "abstract", "table of contents", "list of figures",
-         "list of tables", "list of abbreviations")
-BACK = ("references", "bibliography", "appendix", "appendices")
+FRONT = {
+    "cover page", "title page", "certification", "approval", "declaration", "dedication",
+    "acknowledgement", "acknowledgements", "acknowledgment", "acknowledgments", "abstract",
+    "table of contents", "list of figures", "list of tables", "list of abbreviation",
+    "list of abbreviations",
+}
+BACK = {"references", "bibliography", "appendix", "appendices"}
 CHAPTER = re.compile(r"^chapter\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[ivxlcdm]+)\b", re.I)
 NUMBERED = re.compile(r"^(\d+(?:\.\d+){0,2})\.?\s+\S")
 CAPTION = re.compile(r"^(figure|table)\s+\d+(?:\.\d+)*\s*[:.\-]", re.I)
@@ -23,18 +26,22 @@ def heading_level(text: str) -> int | None:
     """Return heading depth from common academic numbering patterns."""
     match = NUMBERED.match(text.strip())
     if match:
-        return min(match.group(1).count(".") + 1, 3)
+        number = match.group(1)
+        if number.count(".") == 1 and number.endswith(".0"):
+            return 1
+        return min(number.count(".") + 1, 3)
     if CHAPTER.match(text.strip()):
         return 1
     return None
 
 
-def _section_kind(text: str, keywords: tuple[str, ...]) -> str | None:
-    value = text.strip().lower().rstrip(":")
-    for key in keywords:
-        if value == key or value.startswith(key + " ") or value.startswith(key + ":"):
-            return key
-    return None
+def _section_kind(text: str, keywords: set[str]) -> str | None:
+    """Match a short paragraph that consists only of a known section label."""
+    value = text.strip()
+    if len(value.split()) > 5:
+        return None
+    value = value[:-1].rstrip() if value.endswith(":") else value
+    return value.casefold() if value.casefold() in keywords else None
 
 
 def detect_structure(path: str | Path) -> DocumentStructure:
@@ -50,6 +57,30 @@ def detect_structure(path: str | Path) -> DocumentStructure:
     result.blocks = [Block(kind=b["kind"], text=b["text"], position=b["position"],
                            facts={k: v for k, v in b.items() if k not in ("kind", "text", "position")}) for b in raw]
     usable = [b for b in raw if b["kind"] == "paragraph" and b["text"]]
+    # The title is selected from early content before the first chapter heading.
+    # This also prevents a styled or visually prominent title becoming a heading.
+    before_chapter = []
+    for block in usable:
+        if heading_level(block["text"]) == 1 or CHAPTER.match(block["text"]):
+            break
+        before_chapter.append(block)
+    title_candidates = []
+    for block in before_chapter:
+        text = block["text"].strip()
+        if block["word_count"] > 15 or _section_kind(text, FRONT) or _section_kind(text, BACK) or CAPTION.match(text):
+            continue
+        larger = bool(body_size and block["font_size"] and block["font_size"] > body_size)
+        centered = block["centered"]
+        if not (centered or larger or block["bold"] or block["style_name"].lower() == "title"):
+            continue
+        score = (2 if centered else 0) + (2 if larger else 0) + (1 if block["bold"] else 0)
+        if block["style_name"].lower() == "title":
+            score += 2
+        title_candidates.append((score, block["position"], block))
+    title_position = None
+    if title_candidates:
+        _, title_position, title_block = max(title_candidates, key=lambda item: (item[0], -item[1]))
+        result.title = title_block["text"]
     for idx, block in enumerate(raw):
         text = block["text"].strip()
         if not text:
@@ -63,6 +94,8 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         if back_kind:
             result.back_matter.append(Section(text, back_kind, block["position"]))
         if block["kind"] != "paragraph" or block.get("in_table"):
+            continue
+        if block["position"] == title_position:
             continue
         if front_kind or back_kind or CAPTION.match(text):
             continue
@@ -107,13 +140,6 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             level = 2 if facts.get("font_size") and body_size and facts["font_size"] > body_size else 1
         heading = Heading(text, level, facts["position"], round(score, 2), reasons, score < .60)
         result.headings.append(heading)
-    if usable:
-        first_page_candidates = [b for b in usable if b["position"] <= 12]
-        title_candidates = [b for b in first_page_candidates if b["centered"] and b["font_size"] and body_size and b["font_size"] > body_size]
-        if title_candidates:
-            result.title = max(title_candidates, key=lambda b: b["font_size"])["text"]
-        else:
-            result.title = next((b["text"] for b in first_page_candidates if b["style_name"].lower() == "title"), None)
     result.chapters = [heading for heading in result.headings if heading.level == 1 and (heading_level(heading.text) == 1 or heading.text.lower().startswith("chapter "))]
     return result
 
