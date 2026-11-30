@@ -1,0 +1,109 @@
+{
+  "id": "general-academic",
+  "name": "General Academic",
+  "description": "A general-purpose academic project report layout. Confirm requirements with your school before use.",
+  "version": "1.0.0",
+  "page": {
+    "size": "A4",
+    "orientation": "portrait"
+  },
+  "margins_cm": {
+    "top": 2.54,
+    "bottom": 2.54,
+    "left": 3.81,
+    "right": 2.54
+  },
+  "body": {
+    "font_name": "Times New Roman",
+    "font_size_pt": 12,
+    "line_spacing": 1.5,
+    "space_after_pt": 0,
+    "alignment": "justify",
+    "first_line_indent_cm": 0
+  },
+  "headings": {
+    "level_1": {
+      "font_name": "Times New Roman",
+      "font_size_pt": 14,
+      "bold": true,
+      "italic": false,
+      "all_caps": true,
+      "alignment": "center",
+      "space_before_pt": 0,
+      "space_after_pt": 12,
+      "page_break_before": true
+    },
+    "level_2": {
+      "font_name": "Times New Roman",
+      "font_size_pt": 12,
+      "bold": true,
+      "italic": false,
+      "all_caps": false,
+      "alignment": "left",
+      "space_before_pt": 12,
+      "space_after_pt": 6,
+      "page_break_before": false
+    },
+    "level_3": {
+      "font_name": "Times New Roman",
+      "font_size_pt": 12,
+      "bold": true,
+      "italic": true,
+      "all_caps": false,
+      "alignment": "left",
+      "space_before_pt": 6,
+      "space_after_pt": 6,
+      "page_break_before": false
+    }
+  },
+  "front_matter": {
+    "page_number_format": "lower-roman",
+    "show_number_on_cover": false,
+    "cover_title_font_size_pt": 16,
+    "cover_alignment": "center",
+    "section_order": [
+      "cover",
+      "title_page",
+      "certification",
+      "dedication",
+      "acknowledgements",
+      "abstract",
+      "table_of_contents",
+      "list_of_figures",
+      "list_of_tables"
+    ]
+  },
+  "main_body": {
+    "page_number_format": "decimal",
+    "start_at": 1,
+    "number_position": "bottom-center"
+  },
+  "captions": {
+    "font_size_pt": 11,
+    "bold": false,
+    "italic": false,
+    "alignment": "center",
+    "figure_caption_position": "below",
+    "table_caption_position": "above"
+  },
+  "references": {
+    "style": "apa7",
+    "hanging_indent_cm": 1.27,
+    "line_spacing": 1.0,
+    "space_after_pt": 6,
+    "heading_text": "REFERENCES"
+  },
+  "table_of_contents": {
+    "levels_included": 3,
+    "dot_leader": true,
+    "title_text": "TABLE OF CONTENTS"
+  },
+  "code_listing": {
+    "font_name": "Consolas",
+    "font_size_pt": 10,
+    "line_spacing": 1.0
+  },
+  "equations": {
+    "alignment": "center"
+  }
+}
