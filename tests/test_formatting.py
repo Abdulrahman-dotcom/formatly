@@ -15,6 +15,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
+from docx.text.paragraph import Paragraph
 
 from app.analysis.heading_detector import detect_structure
 from app.formatting.engine import format_document, main
@@ -64,9 +65,9 @@ def test_real_samples_format_to_copy_and_preserve_text(tmp_path, sample_name):
     assert _sha(source) == original_hash
     after = Document(output)
     after_text = _body_text(after)
-    # The only intended text layout change combines the detected chapter marker
-    # and its following title with an in-paragraph line break.
-    assert "\n".join(before_text) == "\n".join(after_text)
+    # Ignore empty paragraph layout and the line break used when a split
+    # chapter title is merged, while preserving every text token and its order.
+    assert " ".join(" ".join(before_text).split()) == " ".join(" ".join(after_text).split())
     assert result.counts.headings_level_1 == sum(h.level == 1 for h in structure.headings)
     assert result.counts.headings_level_2 == sum(h.level == 2 for h in structure.headings)
     assert result.counts.headings_level_3 == sum(h.level == 3 for h in structure.headings)
@@ -511,3 +512,210 @@ def test_cli_prints_counts_warnings_and_output_path(tmp_path, capsys):
     assert "Headings: level 1:" in captured.out
     assert "Output:" in captured.out
     assert output.is_file()
+
+
+def _add_manual_page_break(paragraph, break_type="page"):
+    run = paragraph.add_run()
+    page_break = OxmlElement("w:br")
+    if break_type is not None:
+        page_break.set(qn("w:type"), break_type)
+    run._r.append(page_break)
+    return page_break
+
+
+def _break_paragraphs_before_heading1(document):
+    children = list(document.element.body.iterchildren())
+    result = []
+    for index, child in enumerate(children):
+        if not child.tag.endswith("}p"):
+            continue
+        paragraph = Paragraph(child, document)
+        if not paragraph._p.xpath(".//w:br[@w:type='page'] | .//w:br[not(@w:type)]"):
+            continue
+        for following in children[index + 1:]:
+            if following.tag.endswith("}tbl"):
+                break
+            if not following.tag.endswith("}p"):
+                continue
+            candidate = Paragraph(following, document)
+            if not candidate.text.strip():
+                continue
+            if candidate.style.name == "Heading 1" and candidate.style.paragraph_format.page_break_before:
+                result.append(paragraph)
+            break
+    return result
+
+
+def _base_page_break_document():
+    document = Document()
+    document.add_paragraph("This body paragraph gives context before the chapter starts.")
+    return document
+
+
+@pytest.mark.parametrize("break_type", ["page", None])
+def test_break_only_paragraph_before_heading1_is_removed_and_text_preserved(tmp_path, break_type):
+    source = tmp_path / "break-before-heading.docx"
+    document = _base_page_break_document()
+    break_paragraph = document.add_paragraph()
+    _add_manual_page_break(break_paragraph, break_type)
+    document.add_paragraph("CHAPTER ONE")
+    document.save(source)
+    before_words = " ".join(" ".join(_body_text(Document(source))).split())
+    output = tmp_path / "formatted.docx"
+
+    result = format_document(source, "general-academic", output)
+
+    formatted = Document(output)
+    assert result.counts.redundant_page_breaks_removed == 1
+    assert any("Removed 1 redundant manual page break" in warning for warning in result.warnings)
+    assert not _break_paragraphs_before_heading1(formatted)
+    assert " ".join(" ".join(_body_text(formatted)).split()) == before_words
+
+
+def test_break_is_removed_across_empty_paragraph_gap_before_heading1(tmp_path):
+    source = tmp_path / "break-with-gap.docx"
+    document = _base_page_break_document()
+    break_paragraph = document.add_paragraph()
+    _add_manual_page_break(break_paragraph)
+    document.add_paragraph()
+    document.add_paragraph()
+    document.add_paragraph("CHAPTER ONE")
+    document.save(source)
+    output = tmp_path / "formatted.docx"
+
+    result = format_document(source, "general-academic", output)
+
+    assert result.counts.redundant_page_breaks_removed == 1
+    assert not _break_paragraphs_before_heading1(Document(output))
+
+
+def test_trailing_break_in_text_paragraph_is_removed_but_text_remains(tmp_path):
+    source = tmp_path / "trailing-break.docx"
+    document = _base_page_break_document()
+    text_paragraph = document.add_paragraph("This paragraph ends before the chapter heading.")
+    _add_manual_page_break(text_paragraph)
+    document.add_paragraph("CHAPTER ONE")
+    document.save(source)
+    output = tmp_path / "formatted.docx"
+
+    result = format_document(source, "general-academic", output)
+
+    formatted = Document(output)
+    text_after = next(p for p in formatted.paragraphs if p.text.startswith("This paragraph ends"))
+    assert result.counts.redundant_page_breaks_removed == 1
+    assert text_after.text == "This paragraph ends before the chapter heading."
+    assert not text_after._p.xpath(".//w:br")
+
+
+@pytest.mark.parametrize("target_kind", ["heading2", "body", "caption", "table"])
+def test_break_is_kept_before_non_heading1_content(tmp_path, target_kind):
+    source = tmp_path / f"kept-{target_kind}.docx"
+    document = Document()
+    document.add_paragraph("CHAPTER ONE", style="Heading 1")
+    document.add_paragraph("This body paragraph separates the chapter from the next item.")
+    break_paragraph = document.add_paragraph()
+    _add_manual_page_break(break_paragraph)
+    if target_kind == "heading2":
+        document.add_paragraph("1.1 Background", style="Heading 2")
+    elif target_kind == "body":
+        document.add_paragraph("This is another ordinary body paragraph with enough words.")
+    elif target_kind == "caption":
+        document.add_paragraph("Figure 1: Example caption")
+    else:
+        document.add_table(rows=1, cols=1).cell(0, 0).text = "Table content"
+    document.save(source)
+    output = tmp_path / "formatted.docx"
+
+    result = format_document(source, "general-academic", output)
+
+    formatted = Document(output)
+    assert result.counts.redundant_page_breaks_removed == 0
+    assert len(_break_paragraphs_before_heading1(formatted)) == 0
+    retained = next(p for p in formatted.paragraphs if p._p.xpath(".//w:br"))
+    assert retained._p.xpath(".//w:br")
+
+
+@pytest.mark.parametrize("protected_kind", ["section", "bookmark", "comment"])
+def test_break_paragraph_with_protected_structure_is_kept_but_break_removed(tmp_path, protected_kind):
+    source = tmp_path / f"protected-{protected_kind}.docx"
+    document = _base_page_break_document()
+    break_paragraph = document.add_paragraph()
+    _add_manual_page_break(break_paragraph)
+    if protected_kind == "section":
+        ppr = break_paragraph._p.get_or_add_pPr()
+        ppr.append(OxmlElement("w:sectPr"))
+    elif protected_kind == "bookmark":
+        bookmark_start = OxmlElement("w:bookmarkStart")
+        bookmark_start.set(qn("w:id"), "42")
+        bookmark_start.set(qn("w:name"), "keepThisParagraph")
+        bookmark_end = OxmlElement("w:bookmarkEnd")
+        bookmark_end.set(qn("w:id"), "42")
+        break_paragraph._p.append(bookmark_start)
+        break_paragraph._p.append(bookmark_end)
+    else:
+        comment_start = OxmlElement("w:commentRangeStart")
+        comment_start.set(qn("w:id"), "7")
+        comment_end = OxmlElement("w:commentRangeEnd")
+        comment_end.set(qn("w:id"), "7")
+        break_paragraph._p.append(comment_start)
+        break_paragraph._p.append(comment_end)
+    document.add_paragraph("CHAPTER ONE")
+    document.save(source)
+    output = tmp_path / "formatted.docx"
+
+    result = format_document(source, "general-academic", output)
+
+    formatted = Document(output)
+    preserved = next(p for p in formatted.paragraphs
+                     if p._p.xpath(".//w:sectPr | .//w:bookmarkStart | .//w:commentRangeStart"))
+    assert result.counts.redundant_page_breaks_removed == 1
+    assert not preserved._p.xpath(".//w:br")
+    assert preserved._p.xpath(".//w:sectPr | .//w:bookmarkStart | .//w:commentRangeStart")
+
+
+def test_page_break_inside_table_cell_is_kept(tmp_path):
+    source = tmp_path / "table-break.docx"
+    document = Document()
+    document.add_paragraph("CHAPTER ONE", style="Heading 1")
+    table_paragraph = document.add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]
+    _add_manual_page_break(table_paragraph)
+    document.add_paragraph("This ordinary body paragraph follows the table.")
+    document.save(source)
+    output = tmp_path / "formatted.docx"
+
+    result = format_document(source, "general-academic", output)
+
+    formatted = Document(output)
+    cell_paragraph = formatted.tables[0].cell(0, 0).paragraphs[0]
+    assert result.counts.redundant_page_breaks_removed == 0
+    assert cell_paragraph._p.xpath(".//w:br")
+
+
+@pytest.mark.parametrize("sample_name", [SAMPLE_NAMES[1], SAMPLE_NAMES[2]])
+def test_samples_b_and_c_have_no_break_paragraph_before_heading1(tmp_path, sample_name):
+    source = ROOT / "samples" / "messy" / sample_name
+    if not source.is_file():
+        pytest.skip(f"Optional sample file is missing: {sample_name}")
+    output = tmp_path / f"{source.stem}-formatted.docx"
+
+    format_document(source, "general-academic", output)
+
+    assert not _break_paragraphs_before_heading1(Document(output))
+
+
+def test_redundant_page_break_removal_is_idempotent(tmp_path):
+    source = tmp_path / "idempotent-break.docx"
+    document = _base_page_break_document()
+    _add_manual_page_break(document.add_paragraph())
+    document.add_paragraph("CHAPTER ONE")
+    document.save(source)
+    first = tmp_path / "first.docx"
+    second = tmp_path / "second.docx"
+
+    first_result = format_document(source, "general-academic", first)
+    second_result = format_document(first, "general-academic", second)
+
+    assert first_result.counts.redundant_page_breaks_removed == 1
+    assert second_result.counts.redundant_page_breaks_removed == 0
+    assert _body_text(Document(first)) == _body_text(Document(second))
+    assert not _break_paragraphs_before_heading1(Document(second))

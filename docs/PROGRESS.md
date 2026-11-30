@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 3, Styles (follow-up validation fixes)
-- **Status:** Phase 3 styling and copy-based DOCX formatting are in follow-up fixes for Word rendering. The body font test now puts a chapter heading and body text before the centered paragraph so it cannot be selected as the title; a separate test covers the title font exception. Python tests were not run here because Python is unavailable. Phase 4 has not started.
+- **Current phase:** Phase 3b, redundant manual page breaks
+- **Status:** Phase 3 styling remains in follow-up validation. Phase 3b removes a trailing manual page break only when the next content paragraph is a Heading 1 that starts a new page under the template; break-only paragraphs are deleted only when safe, and page breaks inside tables remain untouched. Regression tests and static review are added, but Python tests were not run here because Python is unavailable. Phase 4 has not started.
 - **Last updated:** 2026-11-30
-- **Last commit:** Correct Phase 3 body font regression fixture
+- **Last commit:** Remove redundant breaks before page-start headings
 
 ## Phase checklist
 
@@ -35,14 +35,16 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Copy-based formatting API and CLI: `app/formatting/engine.py`. It detects structure, restyles headings/body/captions/tables, preserves originals and text, reports warnings, and supports safe split-chapter merging.
 - Table cell spacing/indent values are template data under `tables` in the schema and general academic JSON.
 - Formatting tests cover all four samples (skipping each missing file), source hash preservation, text checks, styles, section geometry, table settings, emphasis preservation, image retention, errors, CLI output, and idempotence: `tests/test_formatting.py`.
+- Phase 3b detects redundant manual page breaks after heading styling, removes safe break-only paragraphs or only the trailing break from protected/text paragraphs, counts removals, and reports a warning: `app/formatting/engine.py`.
+- Phase 3b tests cover typed and untyped breaks, empty gaps, split text paragraphs, Heading 2/body/caption/table preservation, section/bookmark/comment paragraphs, table breaks, sample B/C, and idempotence: `tests/test_formatting.py`.
 
 ## In progress
 
-- Python is unavailable in this environment; Phase 3 tests and sample formatting have not been run. Static review and `git diff --check` were completed.
+- Python is unavailable in this environment; Phase 3/3b tests and sample formatting have not been run. Static review and `git diff --check` are the available checks.
 
 ## Next steps
 
-- Phase 4 task 1: split existing sections at the front matter/main body boundary without changing paragraph text.
+- Phase 4 task 1: split existing sections at the front matter/main body boundary without changing paragraph text. Section-break logic must check for an existing page break or page-break-before heading so it does not stack another break on top of one.
 - Phase 4 task 2: apply roman page numbering to front matter, Arabic numbering starting at the template value for the body, and hide the cover number.
 - Phase 4 task 3: add tests for section breaks and numbering across sample documents.
 
@@ -64,11 +66,12 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Font names and sizes for Normal, Heading 1–3 and Caption are explicit in style `w:rFonts`; theme font attributes are removed from those styles and docDefaults. Body and heading runs use styles for font name, size, and color; only table and cover/title runs receive direct template font settings.
 - Heading line spacing is template data (1.0 for levels 1–3 by default); heading styles keep with the next paragraph and keep their own lines together. Compatibility mode is set to 15 in `word/settings.xml`.
 - Body, detected heading, front/back heading, and caption run cleanup is deferred to a final XML pass after other run styling. It removes run font, size, and color elements while preserving emphasis, highlighting, vertical alignment, and hyperlink structure.
+- Phase 3b removes an explicit trailing page break only when the next nonempty top-level paragraph is a Heading 1 whose template style has `page_break_before`; blank paragraph gaps may intervene. It never traverses table cells and never relies on `w:lastRenderedPageBreak`.
 
 ## Known issues
 
 - Phase 3 tests and CLI have not been executed here because the configured Python interpreter is unavailable.
-- The follow-up font XML and page-size tolerance tests have not been executed here; run the full test suite locally.
+- The follow-up font XML, page-size tolerance, and Phase 3b page-break tests have not been executed here; run the full test suite locally.
 - Word visual appearance after these XML changes has not been inspected in this environment; review the newly formatted output in Word locally.
 - The user reported that the body font regression fixture was being selected as the document title after commit `ae7380a`; the fixture now establishes a chapter/body context and is awaiting local pytest verification.
 - The general academic template's defaults remain unverified against real school format guides.

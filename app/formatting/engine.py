@@ -34,6 +34,7 @@ class FormatCounts:
     table_cells: int = 0
     merged_chapter_titles: int = 0
     empty_paragraphs: int = 0
+    redundant_page_breaks_removed: int = 0
 
 
 @dataclass
@@ -133,6 +134,145 @@ def _body_children(document):
             continue
         else:
             yield position, "unknown", child
+
+
+_PAGE_BREAK_TYPES = {"page"}
+_PARAGRAPH_ANCHORS = {
+    "bookmarkStart", "bookmarkEnd", "commentRangeStart", "commentRangeEnd",
+    "permStart", "permEnd",
+}
+
+
+def _manual_page_breaks(paragraph: Paragraph):
+    """Return page breaks; an untyped break is page-like only in a text-free paragraph."""
+    return [break_element for break_element in paragraph._p.xpath(".//w:br")
+            if (break_element.get(qn("w:type")) in _PAGE_BREAK_TYPES
+                or (break_element.get(qn("w:type")) is None and not paragraph.text.strip()))]
+
+
+def _is_trailing_page_break(paragraph: Paragraph, target, manual_breaks: set) -> bool:
+    nodes = list(paragraph._p.iter())
+    try:
+        target_index = nodes.index(target)
+    except ValueError:
+        return False
+    for node in nodes[target_index + 1:]:
+        local = _local_name(node)
+        if local == "lastRenderedPageBreak" or node in manual_breaks:
+            continue
+        if local == "t":
+            if (node.text or "").strip():
+                return False
+            continue
+        if local in _PARAGRAPH_ANCHORS | {"r", "rPr", "pPr", "hyperlink"}:
+            continue
+        if local == "br":
+            # A text-wrapping break after this one means this is not the
+            # paragraph's trailing page break.
+            return False
+        if local == "sectPr":
+            return False
+        if local in {"p", "proofErr"}:
+            continue
+        return False
+    return True
+
+
+def _paragraph_is_empty_gap(paragraph: Paragraph) -> bool:
+    """Whether a paragraph can be skipped while looking for the next content."""
+    if paragraph.text.strip():
+        return False
+    for node in paragraph._p.iter():
+        local = _local_name(node)
+        if local in {"p", "pPr", "r", "rPr", "lastRenderedPageBreak"} | _PARAGRAPH_ANCHORS:
+            continue
+        if local == "t":
+            if (node.text or "").strip():
+                return False
+            continue
+        if local == "br" and (node.get(qn("w:type")) in _PAGE_BREAK_TYPES
+                               or (node.get(qn("w:type")) is None and not paragraph.text.strip())):
+            continue
+        if local in _UNSAFE_INLINE_TAGS:
+            return False
+        if local == "sectPr":
+            # Section properties make deletion unsafe, but an otherwise empty
+            # break paragraph can still be a gap before the target heading.
+            continue
+        # Paragraph properties and run properties do not make a blank
+        # paragraph content; other elements (tabs, drawings, fields, etc.) do.
+        if any(_local_name(parent) in {"pPr", "rPr"}
+               for parent in node.iterancestors()):
+            continue
+        return False
+    return True
+
+
+def _next_content_is_page_start_heading(blocks, block_index: int) -> bool:
+    for _, kind, value in blocks[block_index + 1:]:
+        if kind != "paragraph":
+            return False
+        if _paragraph_is_empty_gap(value):
+            continue
+        style = value.style
+        return (style.name == "Heading 1"
+                and style.paragraph_format.page_break_before is True)
+    return False
+
+
+def _is_break_only_paragraph(paragraph: Paragraph, page_breaks: set) -> bool:
+    ppr = paragraph._p.pPr
+    if ppr is not None and ppr.sectPr is not None:
+        return False
+    for node in paragraph._p.iter():
+        local = _local_name(node)
+        if node in page_breaks or local == "lastRenderedPageBreak":
+            continue
+        if local in {"p", "pPr", "r", "rPr"}:
+            continue
+        if local == "t":
+            if (node.text or "").strip():
+                return False
+            continue
+        if any(_local_name(parent) in {"pPr", "rPr"}
+               for parent in node.iterancestors()):
+            continue
+        # Bookmarks, comments, fields, images, tabs, unknown inline elements,
+        # and other non-text structures make paragraph deletion unsafe.
+        return False
+    return True
+
+
+def _remove_redundant_page_breaks(document, counts: FormatCounts,
+                                  warnings: list[str]) -> None:
+    blocks = list(_body_children(document))
+    for block_index, (_, kind, paragraph) in enumerate(blocks):
+        if kind != "paragraph":
+            continue
+        breaks = _manual_page_breaks(paragraph)
+        if not breaks or not _next_content_is_page_start_heading(blocks, block_index):
+            continue
+        break_set = set(breaks)
+        trailing = [break_element for break_element in breaks
+                    if _is_trailing_page_break(paragraph, break_element, break_set)]
+        if not trailing:
+            continue
+        break_only = len(trailing) == len(breaks) and _is_break_only_paragraph(paragraph, break_set)
+        for break_element in trailing:
+            parent = break_element.getparent()
+            if parent is not None:
+                parent.remove(break_element)
+                counts.redundant_page_breaks_removed += 1
+        if break_only:
+            parent = paragraph._p.getparent()
+            if parent is not None:
+                parent.remove(paragraph._p)
+                if counts.empty_paragraphs:
+                    counts.empty_paragraphs -= 1
+    if counts.redundant_page_breaks_removed:
+        warnings.append(
+            f"Removed {counts.redundant_page_breaks_removed} redundant manual page break(s) before Heading 1 paragraphs."
+        )
 
 
 def _style_tables(document, template, warnings: list[str]) -> int:
@@ -356,6 +496,8 @@ def format_document(input_path: str | Path, template_id: str,
     # properties on body, heading, section-heading, or caption runs.
     for paragraph, is_heading in run_cleanup:
         _clear_run_direct_formatting(paragraph, heading=is_heading)
+    # Heading styles now identify which author page breaks are redundant.
+    _remove_redundant_page_breaks(document, counts, warnings)
     if counts.empty_paragraphs:
         warnings.append(f"Kept {counts.empty_paragraphs} empty paragraph(s) in place.")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -377,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
     counts = result.counts
     print(f"Headings: level 1: {counts.headings_level_1}, level 2: {counts.headings_level_2}, level 3: {counts.headings_level_3}")
     print(f"Body paragraphs: {counts.body_paragraphs}")
-    print(f"Captions: {counts.captions}; table cells: {counts.table_cells}; merged chapter titles: {counts.merged_chapter_titles}")
+    print(f"Captions: {counts.captions}; table cells: {counts.table_cells}; merged chapter titles: {counts.merged_chapter_titles}; redundant page breaks removed: {counts.redundant_page_breaks_removed}")
     for warning in result.warnings:
         print(f"Warning: {warning}")
     print(f"Output: {result.output_path}")
