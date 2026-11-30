@@ -24,9 +24,9 @@ Templates are UTF-8 JSON data files in `templates/`. The loader validates each f
 | `body.space_after_pt` | Space after body paragraphs | Points; zero or greater | 0 |
 | `body.alignment` | Body paragraph alignment | `justify`, `left` | `justify` |
 | `body.first_line_indent_cm` | First-line paragraph indent | Centimetres; zero or greater | 0 |
-| `headings.level_1` | Chapter heading style | See [heading style fields](#heading-style-fields) | 14 pt Times New Roman, bold, all caps, centered, page break before, 0 pt before / 12 pt after |
-| `headings.level_2` | Section heading style | See [heading style fields](#heading-style-fields) | 12 pt Times New Roman, bold, left, 12 pt before / 6 pt after, no page break |
-| `headings.level_3` | Subsection heading style | See [heading style fields](#heading-style-fields) | 12 pt Times New Roman, bold italic, left, 6 pt before / 6 pt after, no page break |
+| `headings.level_1` | Chapter heading style | See [heading style fields](#heading-style-fields) | 14 pt Times New Roman, bold, all caps, centered, page break before, 0 pt before / 12 pt after, 1.0 line spacing |
+| `headings.level_2` | Section heading style | See [heading style fields](#heading-style-fields) | 12 pt Times New Roman, bold, left, 12 pt before / 6 pt after, no page break, 1.0 line spacing |
+| `headings.level_3` | Subsection heading style | See [heading style fields](#heading-style-fields) | 12 pt Times New Roman, bold italic, left, 6 pt before / 6 pt after, no page break, 1.0 line spacing |
 | `front_matter.page_number_format` | Front matter numbering format | `lower-roman`, `upper-roman`, `decimal` | `lower-roman` |
 | `front_matter.show_number_on_cover` | Whether the cover shows a page number | Boolean | `false` |
 | `front_matter.cover_title_font_size_pt` | Cover title size | Points; 6–72 | 16 |
@@ -72,6 +72,7 @@ Each of `headings.level_1`, `headings.level_2`, and `headings.level_3` contains:
 | `space_before_pt` | Space before the heading | Points; zero or greater |
 | `space_after_pt` | Space after the heading | Points; zero or greater |
 | `page_break_before` | Start the heading on a new page | Boolean |
+| `line_spacing` | Heading line-height multiplier | Multiplier; 0.8–3.0 | 1.0 |
 
 ## Validation and loading
 

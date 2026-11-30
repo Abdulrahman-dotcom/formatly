@@ -42,8 +42,11 @@ def test_general_academic_template_loads_with_default_values():
     assert template.headings.level_1.all_caps is True
     assert template.headings.level_1.alignment == "center"
     assert template.headings.level_1.page_break_before is True
+    assert template.headings.level_1.line_spacing == 1.0
     assert template.headings.level_2.page_break_before is False
+    assert template.headings.level_2.line_spacing == 1.0
     assert template.headings.level_3.italic is True
+    assert template.headings.level_3.line_spacing == 1.0
     assert template.front_matter.page_number_format == "lower-roman"
     assert template.front_matter.show_number_on_cover is False
     assert template.main_body.page_number_format == "decimal"
@@ -92,6 +95,7 @@ def test_invalid_json_has_friendly_error(tmp_path):
     (lambda data: data["body"].update({"font_size_pt": 200}), "body.font_size_pt", "between 6 and 72"),
     (lambda data: data["body"].update({"line_spacing": 10}), "body.line_spacing", "between 0.8 and 3.0"),
     (lambda data: data["body"].update({"alignment": "centre"}), "body.alignment", "unsupported value"),
+    (lambda data: data["headings"]["level_2"].update({"line_spacing": 3.1}), "headings.level_2.line_spacing", "between 0.8 and 3.0"),
 ])
 def test_invalid_fields_name_template_file_and_field(tmp_path, mutate, field, value):
     data = _template_data()

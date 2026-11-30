@@ -10,6 +10,10 @@ import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.section import WD_ORIENT
+from docx.enum.text import WD_COLOR_INDEX
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt
 
 from app.analysis.heading_detector import detect_structure
@@ -127,7 +131,7 @@ def test_builtin_styles_take_all_style_settings_from_template(tmp_path):
         assert style._element.rPr.rFonts.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}eastAsia") == settings.font_name
         assert style._element.rPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}color").get(
             "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val"
-        ) == "auto"
+        ) == "000000"
     assert result.styles["Normal"].font.size.pt == template.body.font_size_pt
     assert result.styles["Caption"].font.size.pt == template.captions.font_size_pt
 
@@ -138,6 +142,9 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     paragraph = doc.add_paragraph()
     bold = paragraph.add_run("Bold ")
     bold.bold = True
+    bold.underline = True
+    bold.font.superscript = True
+    bold.font.highlight_color = WD_COLOR_INDEX.YELLOW
     bold.font.name = "Arial"
     bold.font.size = Pt(20)
     paragraph.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -155,6 +162,9 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     paragraph = Document(output).paragraphs[0]
     assert paragraph.text == "Bold italic"
     assert paragraph.runs[0].bold is True
+    assert paragraph.runs[0].underline is True
+    assert paragraph.runs[0].font.superscript is True
+    assert paragraph.runs[0].font.highlight_color == WD_COLOR_INDEX.YELLOW
     assert paragraph.runs[0].font.name is None
     assert paragraph.runs[0].font.size is None
     assert paragraph.runs[1].italic is True
@@ -168,7 +178,31 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
 def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_path):
     source = tmp_path / "theme-fonts.docx"
     doc = Document()
-    doc.add_paragraph("Plain body text with no special formatting.")
+    doc.add_paragraph("CHAPTER ONE", style="Heading 1")
+    doc.add_paragraph("1.1 Background", style="Heading 2")
+    doc.add_paragraph("1.1.1 Details", style="Heading 3")
+    body = doc.add_paragraph()
+    emphasized = body.add_run("Plain body text with emphasis")
+    emphasized.bold = True
+    emphasized.underline = True
+    emphasized.font.superscript = True
+    emphasized.font.highlight_color = WD_COLOR_INDEX.YELLOW
+    italicized = body.add_run(" and italic")
+    italicized.italic = True
+    relation_id = doc.part.relate_to("https://example.com", RT.HYPERLINK, is_external=True)
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), relation_id)
+    linked_run = OxmlElement("w:r")
+    linked_rpr = OxmlElement("w:rPr")
+    linked_rfonts = OxmlElement("w:rFonts")
+    linked_rfonts.set(qn("w:ascii"), "Arial")
+    linked_rpr.append(linked_rfonts)
+    linked_run.append(linked_rpr)
+    linked_text = OxmlElement("w:t")
+    linked_text.text = " linked text"
+    linked_run.append(linked_text)
+    hyperlink.append(linked_run)
+    body._p.append(hyperlink)
     doc.save(source)
     output = tmp_path / "theme-fonts-formatted.docx"
     template = load_template("general-academic")
@@ -179,6 +213,7 @@ def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_pat
     with ZipFile(output) as archive:
         styles_xml = ElementTree.fromstring(archive.read("word/styles.xml"))
         document_xml = ElementTree.fromstring(archive.read("word/document.xml"))
+        settings_xml = ElementTree.fromstring(archive.read("word/settings.xml"))
     configured_fonts = {
         "Normal": template.body.font_name,
         "Heading1": template.headings.level_1.font_name,
@@ -197,13 +232,61 @@ def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_pat
     for theme_attribute in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
         assert defaults_fonts.get(f"{{{ns['w']}}}{theme_attribute}") is None
 
-    body_paragraph = next(p for p in document_xml.findall(".//w:body/w:p", ns)
+    target_text = ("CHAPTER ONE", "1.1 Background", "1.1.1 Details", "Plain body text")
+    checked = 0
+    for paragraph in document_xml.findall(".//w:body/w:p", ns):
+        text = "".join(paragraph.itertext())
+        if not any(fragment in text for fragment in target_text):
+            continue
+        checked += 1
+        for run in paragraph.findall(".//w:r", ns):
+            rpr = run.find("w:rPr", ns)
+            if rpr is not None:
+                for direct_property in ("rFonts", "sz", "szCs", "color"):
+                    assert rpr.find(f"w:{direct_property}", ns) is None
+    assert checked == 4
+    formatted_body = next(p for p in document_xml.findall(".//w:body/w:p", ns)
                           if "Plain body text" in "".join(p.itertext()))
-    for run in body_paragraph.findall(".//w:r", ns):
-        rpr = run.find("w:rPr", ns)
-        if rpr is not None:
-            for direct_property in ("rFonts", "sz", "szCs", "color"):
-                assert rpr.find(f"w:{direct_property}", ns) is None
+    link = formatted_body.find("w:hyperlink", ns)
+    assert link is not None
+    assert "linked text" in "".join(link.itertext())
+    link_rpr = link.find(".//w:r/w:rPr", ns)
+    assert link_rpr is None or all(link_rpr.find(f"w:{name}", ns) is None
+                                   for name in ("rFonts", "sz", "szCs", "color"))
+    emphasis_run = formatted_body.find("w:r", ns)
+    emphasis_rpr = emphasis_run.find("w:rPr", ns)
+    assert emphasis_rpr.find("w:b", ns) is not None
+    assert emphasis_rpr.find("w:u", ns) is not None
+    assert emphasis_rpr.find("w:vertAlign", ns) is not None
+    assert emphasis_rpr.find("w:highlight", ns) is not None
+    italic_run = formatted_body.findall("w:r", ns)[1]
+    assert italic_run.find("w:rPr/w:i", ns) is not None
+
+    for level in (1, 2, 3):
+        style = styles_xml.find(f"w:style[@w:styleId='Heading{level}']", ns)
+        ppr = style.find("w:pPr", ns)
+        assert ppr.find("w:keepNext", ns) is not None
+        assert ppr.find("w:keepLines", ns) is not None
+        assert ppr.find("w:spacing", ns).get(f"{{{ns['w']}}}line") == "240"
+        color = style.find("w:rPr/w:color", ns)
+        assert color.get(f"{{{ns['w']}}}val") == "000000"
+        for color_theme_attribute in ("themeColor", "themeShade", "themeTint"):
+            assert color.get(f"{{{ns['w']}}}{color_theme_attribute}") is None
+
+    compatibility = settings_xml.findall("w:compat/w:compatSetting", ns)
+    mode_settings = [setting for setting in compatibility
+                     if setting.get(f"{{{ns['w']}}}name") == "compatibilityMode"]
+    assert len(mode_settings) == 1
+    assert mode_settings[0].get(f"{{{ns['w']}}}uri") == "http://schemas.microsoft.com/office/word"
+    assert mode_settings[0].get(f"{{{ns['w']}}}val") == "15"
+
+    caption = styles_xml.find("w:style[@w:styleId='Caption']", ns)
+    caption_color = caption.find("w:rPr/w:color", ns)
+    assert caption_color.get(f"{{{ns['w']}}}val") == "000000"
+    for color_theme_attribute in ("themeColor", "themeShade", "themeTint"):
+        assert caption_color.get(f"{{{ns['w']}}}{color_theme_attribute}") is None
+    normal_color = styles_xml.find("w:style[@w:styleId='Normal']/w:rPr/w:color", ns)
+    assert normal_color.get(f"{{{ns['w']}}}val") == "000000"
 
 
 def test_body_effective_font_is_selected_by_normal_style(tmp_path):

@@ -31,7 +31,8 @@
       "alignment": "center",
       "space_before_pt": 0,
       "space_after_pt": 12,
-      "page_break_before": true
+      "page_break_before": true,
+      "line_spacing": 1.0
     },
     "level_2": {
       "font_name": "Times New Roman",
@@ -42,7 +43,8 @@
       "alignment": "left",
       "space_before_pt": 12,
       "space_after_pt": 6,
-      "page_break_before": false
+      "page_break_before": false,
+      "line_spacing": 1.0
     },
     "level_3": {
       "font_name": "Times New Roman",
@@ -53,7 +55,8 @@
       "alignment": "left",
       "space_before_pt": 6,
       "space_after_pt": 6,
-      "page_break_before": false
+      "page_break_before": false,
+      "line_spacing": 1.0
     }
   },
   "front_matter": {

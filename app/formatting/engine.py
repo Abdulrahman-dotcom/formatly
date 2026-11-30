@@ -63,24 +63,37 @@ def _set_font_on_paragraph(paragraph: Paragraph, font_name: str) -> None:
         set_run_font_name(Run(run_element, paragraph), font_name)
 
 
-def _clear_run_property(run: Run, property_name: str) -> None:
-    rpr = run._element.rPr
-    if rpr is None:
-        return
-    tag = qn(f"w:{property_name}")
-    element = rpr.find(tag)
-    if element is not None:
-        rpr.remove(element)
-
-
 def _clear_run_direct_formatting(paragraph: Paragraph, *, heading: bool = False) -> None:
     for run_element in paragraph._p.xpath(".//w:r"):
-        run = Run(run_element, paragraph)
+        rpr = run_element.find(qn("w:rPr"))
+        if rpr is None:
+            continue
         for property_name in ("rFonts", "sz", "szCs", "color"):
-            _clear_run_property(run, property_name)
+            element = rpr.find(qn(f"w:{property_name}"))
+            if element is not None:
+                rpr.remove(element)
         if heading:
             for property_name in ("b", "bCs", "i", "iCs", "caps", "smallCaps"):
-                _clear_run_property(run, property_name)
+                element = rpr.find(qn(f"w:{property_name}"))
+                if element is not None:
+                    rpr.remove(element)
+
+
+def _set_compatibility_mode(document) -> None:
+    settings = document.settings._element
+    compat = settings.find(qn("w:compat"))
+    if compat is None:
+        compat = OxmlElement("w:compat")
+        settings.append(compat)
+    mode_name = qn("w:name")
+    for setting in list(compat.findall(qn("w:compatSetting"))):
+        if setting.get(mode_name) == "compatibilityMode":
+            compat.remove(setting)
+    setting = OxmlElement("w:compatSetting")
+    setting.set(mode_name, "compatibilityMode")
+    setting.set(qn("w:uri"), "http://schemas.microsoft.com/office/word")
+    setting.set(qn("w:val"), "15")
+    compat.append(setting)
 
 
 def _clear_paragraph_format(paragraph: Paragraph, *, keep_indents: bool = False) -> None:
@@ -247,6 +260,7 @@ def format_document(input_path: str | Path, template_id: str,
         captions=len(structure.captions),
     )
     apply_template_styles(document, template)
+    _set_compatibility_mode(document)
     blocks = list(_body_children(document))
     paragraphs = {pos: value for pos, kind, value in blocks if kind == "paragraph"}
     for pos, kind, value in blocks:

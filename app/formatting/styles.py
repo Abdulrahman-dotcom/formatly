@@ -37,21 +37,47 @@ def set_run_font_name(run, font_name: str) -> None:
         fonts.attrib.pop(qn(f"w:{key}"), None)
 
 
-def _set_style_font(style, *, name: str, size: float, bold=None, italic=None, all_caps=None) -> None:
-    style.font.name = name
-    style.font.size = Pt(size)
-    style.font.bold = bold
-    style.font.italic = italic
-    style.font.all_caps = all_caps
+def _set_style_font_families(style, font_name: str) -> None:
     rpr = style._element.get_or_add_rPr()
     fonts = rpr.rFonts
     if fonts is None:
         fonts = OxmlElement("w:rFonts")
         rpr.insert(0, fonts)
     for key in ("ascii", "hAnsi", "eastAsia", "cs"):
-        fonts.set(qn(f"w:{key}"), name)
+        fonts.set(qn(f"w:{key}"), font_name)
     for key in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
         fonts.attrib.pop(qn(f"w:{key}"), None)
+
+
+def _set_color(rpr, *, black: bool) -> None:
+    color = rpr.find(qn("w:color"))
+    if color is None and black:
+        color = OxmlElement("w:color")
+        rpr.insert_element_before(
+            color, "w:spacing", "w:w", "w:kern", "w:position", "w:sz", "w:szCs",
+            "w:highlight", "w:u", "w:effect", "w:bdr", "w:shd", "w:fitText",
+            "w:vertAlign", "w:rtl", "w:cs", "w:em", "w:lang",
+            "w:eastAsiaLayout", "w:specVanish", "w:oMath", "w:rPrChange",
+        )
+    if color is None:
+        return
+    for key in ("themeColor", "themeShade", "themeTint"):
+        color.attrib.pop(qn(f"w:{key}"), None)
+    if black:
+        color.set(qn("w:val"), "000000")
+
+
+def _set_style_color(style, *, black: bool) -> None:
+    _set_color(style._element.get_or_add_rPr(), black=black)
+
+
+def _set_style_font(style, *, name: str, size: float, bold=None, italic=None, all_caps=None) -> None:
+    style.font.name = name
+    style.font.size = Pt(size)
+    style.font.bold = bold
+    style.font.italic = italic
+    style.font.all_caps = all_caps
+    _set_style_font_families(style, name)
 
 
 def _configure_doc_defaults(styles, font_name: str) -> None:
@@ -77,6 +103,22 @@ def _configure_doc_defaults(styles, font_name: str) -> None:
         fonts.set(qn(f"w:{key}"), font_name)
     for key in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
         fonts.attrib.pop(qn(f"w:{key}"), None)
+    _set_color(rpr, black=True)
+
+
+def _iter_document_paragraphs(document):
+    yield from document.paragraphs
+    pending = list(document.tables)
+    visited_cells = set()
+    while pending:
+        table = pending.pop()
+        for row in table.rows:
+            for cell in row.cells:
+                if cell._tc in visited_cells:
+                    continue
+                visited_cells.add(cell._tc)
+                yield from cell.paragraphs
+                pending.extend(cell.tables)
 
 
 def configure_page(document, template: Template) -> None:
@@ -114,12 +156,11 @@ def apply_template_styles(document, template: Template) -> None:
         style.paragraph_format.alignment = _ALIGNMENTS[level.alignment]
         style.paragraph_format.space_before = Pt(level.space_before_pt)
         style.paragraph_format.space_after = Pt(level.space_after_pt)
+        style.paragraph_format.line_spacing = level.line_spacing
         style.paragraph_format.page_break_before = level.page_break_before
-        color = style._element.get_or_add_rPr().find(qn("w:color"))
-        if color is None:
-            color = OxmlElement("w:color")
-            style._element.get_or_add_rPr().append(color)
-        color.set(qn("w:val"), "auto")
+        style.paragraph_format.keep_with_next = True
+        style.paragraph_format.keep_together = True
+        _set_style_color(style, black=True)
 
     caption = styles["Caption"]
     if caption.type != WD_STYLE_TYPE.PARAGRAPH:
@@ -130,3 +171,14 @@ def apply_template_styles(document, template: Template) -> None:
     caption.paragraph_format.alignment = _ALIGNMENTS[template.captions.alignment]
     caption.paragraph_format.line_spacing = template.body.line_spacing
     caption.paragraph_format.space_after = Pt(template.body.space_after_pt)
+    _set_style_color(caption, black=True)
+    _set_style_color(normal, black=True)
+
+    # Preserve the other built-in styles' existing size and emphasis settings,
+    # but remove theme font/color choices when the source document uses them.
+    used_style_ids = {paragraph.style.style_id for paragraph in _iter_document_paragraphs(document)}
+    for style_name in ("Title", "Subtitle", *(f"Heading {level}" for level in range(4, 10))):
+        if styles[style_name].style_id in used_style_ids:
+            style = styles[style_name]
+            _set_style_font_families(style, template.body.font_name)
+            _set_style_color(style, black=True)

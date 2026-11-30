@@ -64,6 +64,7 @@ class HeadingLevelSettings(TemplateModel):
     space_before_pt: float = Field(ge=0)
     space_after_pt: float = Field(ge=0)
     page_break_before: bool
+    line_spacing: float = Field(ge=0.8, le=3.0)
 
 
 class HeadingSettings(TemplateModel):
