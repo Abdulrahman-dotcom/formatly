@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 3, Styles (follow-up validation fixes)
-- **Status:** Phase 3 styling and copy-based DOCX formatting are in follow-up fixes for Word rendering. Body and heading run cleanup now runs as a final XML pass after formatting, while table and cover/title font exceptions remain. Tests use raw DOCX XML to check run properties. Python tests were not run here because Python is unavailable. Phase 4 has not started.
+- **Status:** Phase 3 styling and copy-based DOCX formatting are in follow-up fixes for Word rendering. The body font test now puts a chapter heading and body text before the centered paragraph so it cannot be selected as the title; a separate test covers the title font exception. Python tests were not run here because Python is unavailable. Phase 4 has not started.
 - **Last updated:** 2026-11-30
-- **Last commit:** Fix final Phase 3 run formatting pass
+- **Last commit:** Correct Phase 3 body font regression fixture
 
 ## Phase checklist
 
@@ -70,7 +70,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 3 tests and CLI have not been executed here because the configured Python interpreter is unavailable.
 - The follow-up font XML and page-size tolerance tests have not been executed here; run the full test suite locally.
 - Word visual appearance after these XML changes has not been inspected in this environment; review the newly formatted output in Word locally.
-- The user reported the body run font-name assertion still failing after commit `4fc091a`; the final cleanup pass and its raw XML regression assertion are awaiting local pytest verification.
+- The user reported that the body font regression fixture was being selected as the document title after commit `ae7380a`; the fixture now establishes a chapter/body context and is awaiting local pytest verification.
 - The general academic template's defaults remain unverified against real school format guides.
 - Sample answer-key regressions cover all four detector results; full detector reports and actual formatted sample outputs still need local execution.
 - Headings detected by Phase 1 are counted separately from front/back matter, although front/back section labels are assigned Heading 1 styles during Phase 3.

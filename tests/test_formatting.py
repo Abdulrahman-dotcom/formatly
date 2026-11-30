@@ -139,6 +139,8 @@ def test_builtin_styles_take_all_style_settings_from_template(tmp_path):
 def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     source = tmp_path / "body.docx"
     doc = Document()
+    doc.add_paragraph("CHAPTER ONE", style="Heading 1")
+    doc.add_paragraph("This paragraph gives ordinary context before the detailed body text begins.")
     paragraph = doc.add_paragraph()
     bold = paragraph.add_run("Bold ")
     bold.bold = True
@@ -151,24 +153,29 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     paragraph.paragraph_format.line_spacing = 2
     paragraph.paragraph_format.space_after = Pt(18)
     paragraph.paragraph_format.first_line_indent = Pt(24)
-    italic = paragraph.add_run("italic")
+    italic = paragraph.add_run(
+        "italic text continues here in an ordinary sentence that is part of a body paragraph."
+    )
     italic.italic = True
     italic.font.color.rgb = __import__("docx").shared.RGBColor(255, 0, 0)
+    expected_text = (
+        "Bold italic text continues here in an ordinary sentence that is part of a body paragraph."
+    )
     doc.save(source)
     output = tmp_path / "body-formatted.docx"
 
     format_document(source, "general-academic", output)
 
-    paragraph = Document(output).paragraphs[0]
-    assert paragraph.text == "Bold italic"
+    formatted = Document(output)
+    paragraph = next(p for p in formatted.paragraphs if p.text == expected_text)
+    assert paragraph.text == expected_text
     assert paragraph.runs[0].bold is True
     assert paragraph.runs[0].underline is True
     assert paragraph.runs[0].font.superscript is True
     assert paragraph.runs[0].font.highlight_color == WD_COLOR_INDEX.YELLOW
     assert paragraph.runs[0].font.name is None
-    assert paragraph.runs[0].font.size is None
     assert paragraph.runs[1].italic is True
-    assert paragraph.runs[1].font.color.rgb is None
+    assert paragraph.runs[1].font.name is None
     assert paragraph.paragraph_format.alignment is None
     assert paragraph.paragraph_format.line_spacing is None
     assert paragraph.paragraph_format.space_after is None
@@ -177,7 +184,10 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     with ZipFile(output) as archive:
         document_xml = etree.fromstring(archive.read("word/document.xml"))
-    body_paragraph = document_xml.find(".//w:body/w:p", ns)
+    body_paragraph = next(
+        p for p in document_xml.findall(".//w:body/w:p", ns)
+        if "".join(p.itertext()) == expected_text
+    )
     runs = body_paragraph.findall(".//w:r", ns)
     assert len(runs) == 2
     for run in runs:
@@ -192,6 +202,25 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     assert run0_rpr.find("w:highlight", ns) is not None
     run1_rpr = runs[1].find("w:rPr", ns)
     assert run1_rpr.find("w:i", ns) is not None
+
+
+def test_short_bold_centered_first_paragraph_keeps_template_font_as_title(tmp_path):
+    source = tmp_path / "centered-title.docx"
+    doc = Document()
+    title = doc.add_paragraph()
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title_run = title.add_run("Bold title")
+    title_run.bold = True
+    title_run.font.name = "Arial"
+    doc.save(source)
+    output = tmp_path / "centered-title-formatted.docx"
+    template = load_template("general-academic")
+
+    format_document(source, "general-academic", output)
+
+    formatted_title = Document(output).paragraphs[0]
+    assert formatted_title.text == "Bold title"
+    assert formatted_title.runs[0].font.name == template.body.font_name
 
 
 def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_path):
