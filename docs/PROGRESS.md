@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 4, sections and page numbering
-- **Status:** Phase 4 implementation is complete: detected cover/front matter/main body boundaries become Word `nextPage` sections, section numbering restarts from template settings, and each section gets an independent footer. The user's previous local run reported 125 passing Phase 1–3b tests. Python is unavailable here, so the Phase 4 tests and full suite still need a local run. Phase 5 has not started.
-- **Last updated:** 2026-11-30
-- **Last commit:** Implement Phase 4 section numbering
+- **Current phase:** Phase 4, sections and page numbering (test assertion corrections)
+- **Status:** Phase 4 implementation is complete. The user reported 6 failures and 149 passes after commit `610f2d8`; review found the reported failures were caused by three incorrect test assumptions. The tests now use centimetres-to-twips conversion, treat Word breaks/tabs as whitespace for exact token comparison, and account for real Heading 1 styles counting as chapters in sample D. Python is unavailable here, so the updated tests and full suite still need a local run. Phase 5 has not started.
+- **Last updated:** 2026-12-01
+- **Last commit:** Correct Phase 4 test assertions
 
 ## Phase checklist
 
@@ -39,6 +39,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 3b tests cover typed and untyped breaks, empty gaps, split text paragraphs, Heading 2/body/caption/table preservation, section/bookmark/comment paragraphs, table breaks, sample B/C, and idempotence: `tests/test_formatting.py`.
 - Phase 4 replaces source section breaks with detector-driven cover, front matter, and main body sections, applies page-number formats and starts from template values, creates independent footer parts, preserves existing header content, and reports section counts/numbering: `app/formatting/sections.py`, `app/formatting/engine.py`.
 - Phase 4 XML tests cover samples A–D, page fields, section geometry, section boundaries, footer independence, text/detector-count preservation, idempotence, missing section anchors, existing sections/footers, cover numbering, and top/bottom positions: `tests/test_sections.py`.
+- Phase 4 sample tests use `cm / 2.54 * 1440` for Word twips and tokenize `w:br`, `w:cr`, and `w:tab` as whitespace; detector comparisons account for sample D's newly styled Heading 1 paragraphs being classified as chapters: `tests/test_sections.py`.
 - The template loader accepts lower- and upper-letter page-number formats in addition to roman and decimal formats.
 - Deliberately not included in Phase 4: generated cover/title/certification pages, tables of contents or figure/table lists, reference formatting, equations/code, export, and web interface.
 
@@ -76,7 +77,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Known issues
 
-- Phase 4 and full regression tests have not been executed here because Python is unavailable; run the full suite locally.
+- The updated Phase 4 tests and full regression suite have not been executed here because Python is unavailable; run the full suite locally.
 - Word rendering of section boundaries and page fields has not been inspected in this environment; review the formatted samples in Word locally.
 - The template loader previously rejected `lower-letter` and `upper-letter` page-number formats even though Phase 4 requires Word lowerLetter/upperLetter formats; those enum values are now accepted.
 - The general academic template's defaults remain unverified against real school format guides.
