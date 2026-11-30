@@ -31,9 +31,10 @@ def set_run_font_name(run, font_name: str) -> None:
     if fonts is None:
         fonts = OxmlElement("w:rFonts")
         rpr.insert(0, fonts)
-    fonts.set(qn("w:ascii"), font_name)
-    fonts.set(qn("w:hAnsi"), font_name)
-    fonts.set(qn("w:eastAsia"), font_name)
+    for key in ("ascii", "hAnsi", "eastAsia", "cs"):
+        fonts.set(qn(f"w:{key}"), font_name)
+    for key in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+        fonts.attrib.pop(qn(f"w:{key}"), None)
 
 
 def _set_style_font(style, *, name: str, size: float, bold=None, italic=None, all_caps=None) -> None:
@@ -47,8 +48,35 @@ def _set_style_font(style, *, name: str, size: float, bold=None, italic=None, al
     if fonts is None:
         fonts = OxmlElement("w:rFonts")
         rpr.insert(0, fonts)
-    for key in ("ascii", "hAnsi", "eastAsia"):
+    for key in ("ascii", "hAnsi", "eastAsia", "cs"):
         fonts.set(qn(f"w:{key}"), name)
+    for key in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+        fonts.attrib.pop(qn(f"w:{key}"), None)
+
+
+def _configure_doc_defaults(styles, font_name: str) -> None:
+    """Remove theme font selection from document defaults and set template fonts."""
+    root = styles.element
+    defaults = root.find(qn("w:docDefaults"))
+    if defaults is None:
+        defaults = OxmlElement("w:docDefaults")
+        root.insert(0, defaults)
+    run_defaults = defaults.find(qn("w:rPrDefault"))
+    if run_defaults is None:
+        run_defaults = OxmlElement("w:rPrDefault")
+        defaults.append(run_defaults)
+    rpr = run_defaults.find(qn("w:rPr"))
+    if rpr is None:
+        rpr = OxmlElement("w:rPr")
+        run_defaults.append(rpr)
+    fonts = rpr.find(qn("w:rFonts"))
+    if fonts is None:
+        fonts = OxmlElement("w:rFonts")
+        rpr.insert(0, fonts)
+    for key in ("ascii", "hAnsi", "eastAsia", "cs"):
+        fonts.set(qn(f"w:{key}"), font_name)
+    for key in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+        fonts.attrib.pop(qn(f"w:{key}"), None)
 
 
 def configure_page(document, template: Template) -> None:
@@ -69,6 +97,7 @@ def apply_template_styles(document, template: Template) -> None:
     """Configure page geometry and Normal, Heading 1-3, and Caption styles."""
     configure_page(document, template)
     styles = document.styles
+    _configure_doc_defaults(styles, template.body.font_name)
     normal = styles["Normal"]
     _set_style_font(normal, name=template.body.font_name, size=template.body.font_size_pt)
     normal.paragraph_format.alignment = _ALIGNMENTS[template.body.alignment]

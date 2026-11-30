@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 4, Sections and page numbering
-- **Status:** Phase 3 styling and copy-based DOCX formatting are implemented. Automated tests were added but have not been executed in this environment because Python is unavailable. General academic template values remain unverified against school format guides.
+- **Current phase:** Phase 3, Styles (follow-up validation fixes)
+- **Status:** Phase 3 styling and copy-based DOCX formatting are implemented. Follow-up fixes now clear theme font attributes from styles and docDefaults, and tests cover direct body-run font removal and A4 measurement tolerance. Automated tests were not executed here because Python is unavailable. Phase 4 has not started.
 - **Last updated:** 2026-11-30
-- **Last commit:** Implement Phase 3 styling and formatting engine
+- **Last commit:** Fix Phase 3 style font inheritance
 
 ## Phase checklist
 
@@ -61,10 +61,12 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Short bold labels without sentence punctuation receive at least .60 confidence, rising to .65 when followed by a longer body paragraph; short all-caps labels without sentence punctuation receive at least .60. Full sentences do not receive these floors.
 - Template values are data; the loader validates them and the formatting engine applies them. General template values remain defaults to verify against school guides.
 - Phase 3 formats a separate output copy and leaves source content wording untouched. Unsupported inline Word content is skipped and reported.
+- Font names and sizes for Normal, Heading 1–3 and Caption are explicit in style `w:rFonts`; theme font attributes are removed from those styles and docDefaults. Body and heading runs use styles for font name, size, and color; only table and cover/title runs receive direct template font settings.
 
 ## Known issues
 
 - Phase 3 tests and CLI have not been executed here because the configured Python interpreter is unavailable.
+- The follow-up font XML and page-size tolerance tests have not been executed here; run the full test suite locally.
 - The general academic template's defaults remain unverified against real school format guides.
 - Sample answer-key regressions cover all four detector results; full detector reports and actual formatted sample outputs still need local execution.
 - Headings detected by Phase 1 are counted separately from front/back matter, although front/back section labels are assigned Heading 1 styles during Phase 3.

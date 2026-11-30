@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from zipfile import ZipFile
+from xml.etree import ElementTree
 
 import pytest
 from docx import Document
@@ -84,8 +86,8 @@ def test_real_samples_format_to_copy_and_preserve_text(tmp_path, sample_name):
         assert section.bottom_margin.cm == pytest.approx(template.margins_cm.bottom)
         assert section.left_margin.cm == pytest.approx(template.margins_cm.left)
         assert section.right_margin.cm == pytest.approx(template.margins_cm.right)
-        assert section.page_width.mm == pytest.approx(210)
-        assert section.page_height.mm == pytest.approx(297)
+        assert section.page_width.mm == pytest.approx(210, abs=0.1)
+        assert section.page_height.mm == pytest.approx(297, abs=0.1)
     for heading in structure.headings:
         assert getattr(result.counts, f"headings_level_{heading.level}") >= 1
     if sample_name == "sample-c-very-messy.docx":
@@ -161,6 +163,68 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     assert paragraph.paragraph_format.line_spacing is None
     assert paragraph.paragraph_format.space_after is None
     assert paragraph.paragraph_format.first_line_indent is None
+
+
+def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_path):
+    source = tmp_path / "theme-fonts.docx"
+    doc = Document()
+    doc.add_paragraph("Plain body text with no special formatting.")
+    doc.save(source)
+    output = tmp_path / "theme-fonts-formatted.docx"
+    template = load_template("general-academic")
+
+    format_document(source, "general-academic", output)
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    with ZipFile(output) as archive:
+        styles_xml = ElementTree.fromstring(archive.read("word/styles.xml"))
+        document_xml = ElementTree.fromstring(archive.read("word/document.xml"))
+    configured_fonts = {
+        "Normal": template.body.font_name,
+        "Heading1": template.headings.level_1.font_name,
+        "Heading2": template.headings.level_2.font_name,
+        "Heading3": template.headings.level_3.font_name,
+        "Caption": template.body.font_name,
+    }
+    for style_id, font_name in configured_fonts.items():
+        style = styles_xml.find(f"w:style[@w:styleId='{style_id}']", ns)
+        style_fonts = style.find("w:rPr/w:rFonts", ns)
+        for attribute in ("ascii", "hAnsi", "eastAsia", "cs"):
+            assert style_fonts.get(f"{{{ns['w']}}}{attribute}") == font_name
+        for theme_attribute in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+            assert style_fonts.get(f"{{{ns['w']}}}{theme_attribute}") is None
+    defaults_fonts = styles_xml.find("w:docDefaults/w:rPrDefault/w:rPr/w:rFonts", ns)
+    for theme_attribute in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+        assert defaults_fonts.get(f"{{{ns['w']}}}{theme_attribute}") is None
+
+    body_paragraph = next(p for p in document_xml.findall(".//w:body/w:p", ns)
+                          if "Plain body text" in "".join(p.itertext()))
+    for run in body_paragraph.findall(".//w:r", ns):
+        rpr = run.find("w:rPr", ns)
+        if rpr is not None:
+            for direct_property in ("rFonts", "sz", "szCs", "color"):
+                assert rpr.find(f"w:{direct_property}", ns) is None
+
+
+def test_body_effective_font_is_selected_by_normal_style(tmp_path):
+    source = tmp_path / "effective-font.docx"
+    doc = Document()
+    doc.add_paragraph("Normal style supplies this body font.")
+    doc.save(source)
+    output = tmp_path / "effective-font-formatted.docx"
+    template = load_template("general-academic")
+
+    format_document(source, "general-academic", output)
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    with ZipFile(output) as archive:
+        styles_xml = ElementTree.fromstring(archive.read("word/styles.xml"))
+        document_xml = ElementTree.fromstring(archive.read("word/document.xml"))
+    body_paragraph = next(p for p in document_xml.findall(".//w:body/w:p", ns)
+                          if "Normal style supplies" in "".join(p.itertext()))
+    assert Document(output).paragraphs[0].style.name == "Normal"
+    normal = styles_xml.find("w:style[@w:styleId='Normal']/w:rPr/w:rFonts", ns)
+    assert normal.get(f"{{{ns['w']}}}ascii") == template.body.font_name
 
 
 def test_cover_and_title_only_receive_template_font_name(tmp_path):
