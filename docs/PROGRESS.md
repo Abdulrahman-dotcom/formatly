@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 1, Heading detection
-- **Status:** Chapter-aware levels, narrower chapter merging, anchored cover exclusion, CLI diagnostics, and heading-signal confidence fixes are committed; local rerun is pending.
+- **Status:** Short bold labels get 0.60 confidence, rising to 0.65 when followed by a longer body paragraph; short all-caps labels get 0.60. Cover-line grammar is singularized. Local rerun is pending.
 - **Last updated:** 2026-11-30
-- **Last commit:** Promote short bold and all-caps heading labels
+- **Last commit:** Rebalance short heading confidence thresholds
 
 ## Phase checklist
 
@@ -30,11 +30,11 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Python remains unavailable here. The user reported 2 failures and 72 passes on the latest run; sample A, B, C, and D summary counts matched. The two failures were short bold/all-caps headings below the confidence threshold and are addressed in this change.
+- Python remains unavailable here. The user reported 2 failures and 72 passes on the latest run, while all four sample reports matched. The two low-confidence cases now have dedicated confidence assertions (.65 for short bold headings and .60 for short all-caps headings).
 
 ## Next steps
 
-- Rerun `pytest -q` to confirm the two confidence fixes. Then run the CLI with and without `--list` for the synthetic detector cases and all four files in `samples/messy/`.
+- Rerun `pytest -q` to confirm the confidence fixes and the exact-count regression for all four samples. Check that the report says `Cover page: 1 line` for one line and still says `N lines` otherwise.
 
 ## Decisions made
 
@@ -48,11 +48,11 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Cover paragraphs are excluded only when a front matter or chapter anchor exists, and section-numbered paragraphs are retained as content candidates.
 - With chapter headings present, unnumbered headings default to level 2; visual ranking is reserved for documents without chapter or numbered headings.
 - `--list` prints per-heading confidence/reasons, cover page lines, and needs-review items while leaving the default report format unchanged.
-- Short bold labels and short all-caps labels without sentence punctuation meet the heading confidence threshold; full sentences do not receive this promotion.
+- Short bold labels without sentence punctuation receive at least .60 confidence, rising to .65 when followed by a longer body paragraph; short all-caps labels without sentence punctuation receive at least .60. Full sentences do not receive these floors.
 
 ## Known issues
 
-- Latest confidence changes have not been executed here because the configured Python interpreter is unavailable.
+- Latest confidence and report-grammar changes have not been executed here because the configured Python interpreter is unavailable.
 - The answer-key regressions are parameterized so missing files skip individually. They assert requested counts, titles, back matter, sample B cover lines, and sample C list/prose/table traps; full report comparison still needs a local run.
 
 ## How to run

@@ -212,6 +212,8 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         # Keep sentence-like emphasis below this promotion path.
         if short and no_period and facts.get("bold"):
             score = max(score, .60)
+            if followed:
+                score = max(score, .65)
             reasons.append("short bold heading label")
         if short and no_period and facts.get("all_caps"):
             score = max(score, .60)
@@ -279,9 +281,10 @@ def detect_structure(path: str | Path) -> DocumentStructure:
 
 def build_report(structure: DocumentStructure) -> str:
     counts = {level: sum(h.level == level for h in structure.headings) for level in (1, 2, 3)}
+    cover_noun = "line" if structure.cover_lines == 1 else "lines"
     lines = ["Formatly structure report", f"Title: {structure.title or 'Not detected'}",
              f"Chapters: {len(structure.chapters)}", f"Headings: level 1: {counts[1]}, level 2: {counts[2]}, level 3: {counts[3]}",
-             f"Cover page: {structure.cover_lines} lines",
+             f"Cover page: {structure.cover_lines} {cover_noun}",
              "Front matter: " + (", ".join(s.title for s in structure.front_matter) or "none found"),
              "Back matter: " + (", ".join(s.title for s in structure.back_matter) or "none found"),
              f"Figures/tables: {len(structure.captions)} captions"]

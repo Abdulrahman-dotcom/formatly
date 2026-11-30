@@ -58,6 +58,33 @@ def test_bold_numbered_decimal_remains_level_two(tmp_path):
     assert [(h.text, h.level) for h in structure.headings] == [("1.1 Background", 2)]
 
 
+def test_short_bold_heading_with_long_body_has_point65_confidence(tmp_path):
+    path = tmp_path / "bold-confidence.docx"
+    doc = Document()
+    title = doc.add_paragraph("Project Title")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title.runs[0].font.size = Pt(20)
+    heading = doc.add_paragraph("Bold-only heading")
+    heading.runs[0].bold = True
+    doc.add_paragraph(
+        "This paragraph contains enough ordinary prose words to confirm the following line is a heading here.")
+    doc.save(path)
+    structure = detect_structure(path)
+    detected = next(h for h in structure.headings if h.text == "Bold-only heading")
+    assert detected.confidence == .65
+
+
+def test_short_all_caps_heading_before_caption_has_point60_confidence(tmp_path):
+    path = tmp_path / "caps-confidence.docx"
+    doc = Document()
+    doc.add_paragraph("METHODOLOGY")
+    doc.add_paragraph("Figure 1: Study location")
+    doc.save(path)
+    structure = detect_structure(path)
+    detected = next(h for h in structure.headings if h.text == "METHODOLOGY")
+    assert detected.confidence == .60
+
+
 def test_section_numbered_heading_is_not_cover_content(tmp_path):
     path = tmp_path / "number-before-abstract.docx"
     doc = Document()
@@ -360,7 +387,8 @@ def test_answer_key_counts_for_each_available_sample(filename, expected):
     assert all(h.confidence >= .6 for h in structure.headings)
     assert all(h.confidence < .6 for h in structure.needs_review)
     assert len(structure.to_dict()["needs_review"]) == len(structure.needs_review)
-    assert f"Cover page: {structure.cover_lines} lines" in build_report(structure)
+    cover_unit = "line" if structure.cover_lines == 1 else "lines"
+    assert f"Cover page: {structure.cover_lines} {cover_unit}" in build_report(structure)
     if wanted_cover is not None:
         assert structure.cover_lines == wanted_cover
     if filename.startswith("sample-b"):
