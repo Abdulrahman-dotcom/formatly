@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 3, Styles (follow-up validation fixes)
-- **Status:** Phase 3 styling and copy-based DOCX formatting are in follow-up fixes for Word rendering. Run-level font cleanup now removes XML properties directly; styles use explicit template fonts and black colors, headings use template line spacing, and output settings specify compatibility mode 15. Tests were added or updated, but were not run here because Python is unavailable. Phase 4 has not started.
+- **Status:** Phase 3 styling and copy-based DOCX formatting are in follow-up fixes for Word rendering. Body and heading run cleanup now runs as a final XML pass after formatting, while table and cover/title font exceptions remain. Tests use raw DOCX XML to check run properties. Python tests were not run here because Python is unavailable. Phase 4 has not started.
 - **Last updated:** 2026-11-30
-- **Last commit:** Fix Phase 3 Word rendering and heading spacing
+- **Last commit:** Fix final Phase 3 run formatting pass
 
 ## Phase checklist
 
@@ -63,12 +63,14 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 3 formats a separate output copy and leaves source content wording untouched. Unsupported inline Word content is skipped and reported.
 - Font names and sizes for Normal, Heading 1–3 and Caption are explicit in style `w:rFonts`; theme font attributes are removed from those styles and docDefaults. Body and heading runs use styles for font name, size, and color; only table and cover/title runs receive direct template font settings.
 - Heading line spacing is template data (1.0 for levels 1–3 by default); heading styles keep with the next paragraph and keep their own lines together. Compatibility mode is set to 15 in `word/settings.xml`.
+- Body, detected heading, front/back heading, and caption run cleanup is deferred to a final XML pass after other run styling. It removes run font, size, and color elements while preserving emphasis, highlighting, vertical alignment, and hyperlink structure.
 
 ## Known issues
 
 - Phase 3 tests and CLI have not been executed here because the configured Python interpreter is unavailable.
 - The follow-up font XML and page-size tolerance tests have not been executed here; run the full test suite locally.
 - Word visual appearance after these XML changes has not been inspected in this environment; review the newly formatted output in Word locally.
+- The user reported the body run font-name assertion still failing after commit `4fc091a`; the final cleanup pass and its raw XML regression assertion are awaiting local pytest verification.
 - The general academic template's defaults remain unverified against real school format guides.
 - Sample answer-key regressions cover all four detector results; full detector reports and actual formatted sample outputs still need local execution.
 - Headings detected by Phase 1 are counted separately from front/back matter, although front/back section labels are assigned Heading 1 styles during Phase 3.

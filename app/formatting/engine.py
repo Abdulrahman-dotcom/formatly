@@ -288,6 +288,7 @@ def format_document(input_path: str | Path, template_id: str,
             heading_by_position[position] = heading
     front_back = {item.position for item in structure.front_matter + structure.back_matter}
     caption_positions = {item.position for item in structure.captions}
+    run_cleanup: list[tuple[Paragraph, bool]] = []
     title_positions: set[int] = set()
     if structure.title:
         for pos, paragraph in paragraphs.items():
@@ -311,23 +312,28 @@ def format_document(input_path: str | Path, template_id: str,
                 warnings.append(f"An empty-looking paragraph at position {pos} contains unsupported content and was left unchanged.")
             continue
         if _has_unsupported_content(paragraph):
+            heading = heading_by_position.get(pos)
+            if heading is not None or pos in front_back or pos in caption_positions:
+                run_cleanup.append((paragraph, True))
+            elif pos not in title_positions and pos not in cover_positions:
+                run_cleanup.append((paragraph, False))
             warnings.append(f"Paragraph at position {pos} contains unsupported Word content; it was left unchanged.")
             continue
         heading = heading_by_position.get(pos)
         if heading is not None:
             _set_style(paragraph, f"Heading {heading.level}")
             _clear_paragraph_format(paragraph)
-            _clear_run_direct_formatting(paragraph, heading=True)
+            run_cleanup.append((paragraph, True))
             continue
         if pos in front_back:
             _set_style(paragraph, "Heading 1")
             _clear_paragraph_format(paragraph)
-            _clear_run_direct_formatting(paragraph, heading=True)
+            run_cleanup.append((paragraph, True))
             continue
         if pos in caption_positions:
             _set_style(paragraph, "Caption")
             _clear_paragraph_format(paragraph)
-            _clear_run_direct_formatting(paragraph, heading=True)
+            run_cleanup.append((paragraph, True))
             continue
         if pos in title_positions or pos in cover_positions:
             _set_font_on_paragraph(paragraph, template.body.font_name)
@@ -343,9 +349,13 @@ def format_document(input_path: str | Path, template_id: str,
             paragraph.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if template.body.alignment == "justify" else WD_ALIGN_PARAGRAPH.LEFT
         else:
             _clear_paragraph_format(paragraph)
-        _clear_run_direct_formatting(paragraph)
+        run_cleanup.append((paragraph, False))
         counts.body_paragraphs += 1
     counts.table_cells = _style_tables(document, template, warnings)
+    # Final pass: no later formatting operation may restore direct font
+    # properties on body, heading, section-heading, or caption runs.
+    for paragraph, is_heading in run_cleanup:
+        _clear_run_direct_formatting(paragraph, heading=is_heading)
     if counts.empty_paragraphs:
         warnings.append(f"Kept {counts.empty_paragraphs} empty paragraph(s) in place.")
     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from zipfile import ZipFile
-from xml.etree import ElementTree
+from lxml import etree
 
 import pytest
 from docx import Document
@@ -174,6 +174,25 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     assert paragraph.paragraph_format.space_after is None
     assert paragraph.paragraph_format.first_line_indent is None
 
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    with ZipFile(output) as archive:
+        document_xml = etree.fromstring(archive.read("word/document.xml"))
+    body_paragraph = document_xml.find(".//w:body/w:p", ns)
+    runs = body_paragraph.findall(".//w:r", ns)
+    assert len(runs) == 2
+    for run in runs:
+        rpr = run.find("w:rPr", ns)
+        if rpr is not None:
+            for direct_property in ("rFonts", "sz", "szCs", "color"):
+                assert rpr.find(f"w:{direct_property}", ns) is None
+    run0_rpr = runs[0].find("w:rPr", ns)
+    assert run0_rpr.find("w:b", ns) is not None
+    assert run0_rpr.find("w:u", ns) is not None
+    assert run0_rpr.find("w:vertAlign", ns) is not None
+    assert run0_rpr.find("w:highlight", ns) is not None
+    run1_rpr = runs[1].find("w:rPr", ns)
+    assert run1_rpr.find("w:i", ns) is not None
+
 
 def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_path):
     source = tmp_path / "theme-fonts.docx"
@@ -211,9 +230,9 @@ def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_pat
 
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     with ZipFile(output) as archive:
-        styles_xml = ElementTree.fromstring(archive.read("word/styles.xml"))
-        document_xml = ElementTree.fromstring(archive.read("word/document.xml"))
-        settings_xml = ElementTree.fromstring(archive.read("word/settings.xml"))
+        styles_xml = etree.fromstring(archive.read("word/styles.xml"))
+        document_xml = etree.fromstring(archive.read("word/document.xml"))
+        settings_xml = etree.fromstring(archive.read("word/settings.xml"))
     configured_fonts = {
         "Normal": template.body.font_name,
         "Heading1": template.headings.level_1.font_name,
@@ -301,8 +320,8 @@ def test_body_effective_font_is_selected_by_normal_style(tmp_path):
 
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     with ZipFile(output) as archive:
-        styles_xml = ElementTree.fromstring(archive.read("word/styles.xml"))
-        document_xml = ElementTree.fromstring(archive.read("word/document.xml"))
+        styles_xml = etree.fromstring(archive.read("word/styles.xml"))
+        document_xml = etree.fromstring(archive.read("word/document.xml"))
     body_paragraph = next(p for p in document_xml.findall(".//w:body/w:p", ns)
                           if "Normal style supplies" in "".join(p.itertext()))
     assert Document(output).paragraphs[0].style.name == "Normal"
