@@ -118,6 +118,23 @@ def test_model_dump_round_trips_without_changes():
     assert restored.model_dump() == template.model_dump()
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("front_matter", "lower-letter"),
+    ("front_matter", "upper-letter"),
+    ("main_body", "lower-letter"),
+    ("main_body", "upper-letter"),
+])
+def test_template_accepts_letter_page_number_formats(tmp_path, field, value):
+    data = _template_data()
+    section = "front_matter" if field == "front_matter" else "main_body"
+    data[section]["page_number_format"] = value
+    _write_template(tmp_path, data)
+
+    template = load_template("general-academic", templates_dir=tmp_path)
+
+    assert getattr(template, section).page_number_format == value
+
+
 def test_cli_lists_from_project_root_even_when_called_elsewhere(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert main([]) == 0

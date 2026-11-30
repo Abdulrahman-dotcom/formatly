@@ -21,6 +21,7 @@ from app.analysis.heading_detector import detect_structure
 from app.analysis.reader import read_document
 from app.analysis.structure import DocumentStructure
 from app.formatting.styles import apply_template_styles, set_run_font_name
+from app.formatting.sections import apply_document_sections
 from app.template_loader import TemplateLoadError, load_template
 
 
@@ -35,6 +36,8 @@ class FormatCounts:
     merged_chapter_titles: int = 0
     empty_paragraphs: int = 0
     redundant_page_breaks_removed: int = 0
+    sections_created: int = 0
+    section_numbering: list[bool] = field(default_factory=list)
 
 
 @dataclass
@@ -414,8 +417,8 @@ def format_document(input_path: str | Path, template_id: str,
             )
             tables_with_content = any(cell.text.strip() for table in story.tables
                                       for row in table.rows for cell in row.cells)
-            if paragraphs_with_content or tables_with_content:
-                warnings.append(f"Existing {label} content was left unchanged.")
+            if label == "header" and (paragraphs_with_content or tables_with_content):
+                warnings.append("Existing header content was left unchanged.")
     cover_positions = _cover_positions(structure, paragraphs)
     if structure.cover_lines:
         warnings.append(f"Cover page: {structure.cover_lines} line(s) identified; title and cover formatting were preserved.")
@@ -500,6 +503,9 @@ def format_document(input_path: str | Path, template_id: str,
     _remove_redundant_page_breaks(document, counts, warnings)
     if counts.empty_paragraphs:
         warnings.append(f"Kept {counts.empty_paragraphs} empty paragraph(s) in place.")
+    section_result = apply_document_sections(document, structure, template, paragraphs, warnings)
+    counts.sections_created = section_result.sections_created
+    counts.section_numbering = section_result.section_numbering
     destination.parent.mkdir(parents=True, exist_ok=True)
     document.save(str(destination))
     return FormatResult(destination, counts, warnings)
@@ -520,6 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Headings: level 1: {counts.headings_level_1}, level 2: {counts.headings_level_2}, level 3: {counts.headings_level_3}")
     print(f"Body paragraphs: {counts.body_paragraphs}")
     print(f"Captions: {counts.captions}; table cells: {counts.table_cells}; merged chapter titles: {counts.merged_chapter_titles}; redundant page breaks removed: {counts.redundant_page_breaks_removed}")
+    print(f"Sections: {counts.sections_created}; page numbers by section: {counts.section_numbering}")
     for warning in result.warnings:
         print(f"Warning: {warning}")
     print(f"Output: {result.output_path}")

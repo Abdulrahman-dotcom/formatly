@@ -4,17 +4,17 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 3b, redundant manual page breaks
-- **Status:** Phase 3 styling remains in follow-up validation. Phase 3b removes a trailing manual page break only when the next content paragraph is a Heading 1 that starts a new page under the template; break-only paragraphs are deleted only when safe, and page breaks inside tables remain untouched. Regression tests and static review are added, but Python tests were not run here because Python is unavailable. Phase 4 has not started.
+- **Current phase:** Phase 4, sections and page numbering
+- **Status:** Phase 4 implementation is complete: detected cover/front matter/main body boundaries become Word `nextPage` sections, section numbering restarts from template settings, and each section gets an independent footer. The user's previous local run reported 125 passing Phase 1–3b tests. Python is unavailable here, so the Phase 4 tests and full suite still need a local run. Phase 5 has not started.
 - **Last updated:** 2026-11-30
-- **Last commit:** Remove redundant breaks before page-start headings
+- **Last commit:** Implement Phase 4 section numbering
 
 ## Phase checklist
 
 - [x] 1. Heading detection
 - [x] 2. Template loading (general academic template)
 - [x] 3. Styles (margins, spacing, fonts, headings)
-- [ ] 4. Sections and page numbering
+- [x] 4. Sections and page numbering (implementation complete; local test run pending)
 - [ ] 5. Front matter pages
 - [ ] 6. Table of contents, list of figures, list of tables
 - [ ] 7. APA references (flag problems, never rewrite)
@@ -37,16 +37,20 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Formatting tests cover all four samples (skipping each missing file), source hash preservation, text checks, styles, section geometry, table settings, emphasis preservation, image retention, errors, CLI output, and idempotence: `tests/test_formatting.py`.
 - Phase 3b detects redundant manual page breaks after heading styling, removes safe break-only paragraphs or only the trailing break from protected/text paragraphs, counts removals, and reports a warning: `app/formatting/engine.py`.
 - Phase 3b tests cover typed and untyped breaks, empty gaps, split text paragraphs, Heading 2/body/caption/table preservation, section/bookmark/comment paragraphs, table breaks, sample B/C, and idempotence: `tests/test_formatting.py`.
+- Phase 4 replaces source section breaks with detector-driven cover, front matter, and main body sections, applies page-number formats and starts from template values, creates independent footer parts, preserves existing header content, and reports section counts/numbering: `app/formatting/sections.py`, `app/formatting/engine.py`.
+- Phase 4 XML tests cover samples A–D, page fields, section geometry, section boundaries, footer independence, text/detector-count preservation, idempotence, missing section anchors, existing sections/footers, cover numbering, and top/bottom positions: `tests/test_sections.py`.
+- The template loader accepts lower- and upper-letter page-number formats in addition to roman and decimal formats.
+- Deliberately not included in Phase 4: generated cover/title/certification pages, tables of contents or figure/table lists, reference formatting, equations/code, export, and web interface.
 
 ## In progress
 
-- Python is unavailable in this environment; Phase 3/3b tests and sample formatting have not been run. Static review and `git diff --check` are the available checks.
+- Python is unavailable in this environment; Phase 4 tests and the full test suite have not been run. Static review and `git diff --check` are the available checks.
 
 ## Next steps
 
-- Phase 4 task 1: split existing sections at the front matter/main body boundary without changing paragraph text. Section-break logic must check for an existing page break or page-break-before heading so it does not stack another break on top of one.
-- Phase 4 task 2: apply roman page numbering to front matter, Arabic numbering starting at the template value for the body, and hide the cover number.
-- Phase 4 task 3: add tests for section breaks and numbering across sample documents.
+- Phase 5 task 1: create the cover page from supplied title/name/department/date details.
+- Phase 5 task 2: create the title page and certification page from supplied details, preserving all existing document wording.
+- Phase 5 task 3: add the remaining front matter pages (approval, dedication, acknowledgements, and abstract handling) from template order and user-provided details.
 
 ## Decisions made
 
@@ -67,13 +71,14 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Heading line spacing is template data (1.0 for levels 1–3 by default); heading styles keep with the next paragraph and keep their own lines together. Compatibility mode is set to 15 in `word/settings.xml`.
 - Body, detected heading, front/back heading, and caption run cleanup is deferred to a final XML pass after other run styling. It removes run font, size, and color elements while preserving emphasis, highlighting, vertical alignment, and hyperlink structure.
 - Phase 3b removes an explicit trailing page break only when the next nonempty top-level paragraph is a Heading 1 whose template style has `page_break_before`; blank paragraph gaps may intervene. It never traverses table cells and never relies on `w:lastRenderedPageBreak`.
+- Phase 4 replaces existing section-break properties and footers while retaining header references/content. It places each new `nextPage` section break in the paragraph before the boundary, removes a manual page break from that carrier, and sets a direct `page_break_before=False` on the first Heading 1 in the new section so the section break does not stack with the Heading 1 style.
+- If no main body heading is detected, Phase 4 keeps one section and uses a conditional PAGE field to hide page 1 when cover lines exist; it leaves `w:titlePg` false.
 
 ## Known issues
 
-- Phase 3 tests and CLI have not been executed here because the configured Python interpreter is unavailable.
-- The follow-up font XML, page-size tolerance, and Phase 3b page-break tests have not been executed here; run the full test suite locally.
-- Word visual appearance after these XML changes has not been inspected in this environment; review the newly formatted output in Word locally.
-- The user reported that the body font regression fixture was being selected as the document title after commit `ae7380a`; the fixture now establishes a chapter/body context and is awaiting local pytest verification.
+- Phase 4 and full regression tests have not been executed here because Python is unavailable; run the full suite locally.
+- Word rendering of section boundaries and page fields has not been inspected in this environment; review the formatted samples in Word locally.
+- The template loader previously rejected `lower-letter` and `upper-letter` page-number formats even though Phase 4 requires Word lowerLetter/upperLetter formats; those enum values are now accepted.
 - The general academic template's defaults remain unverified against real school format guides.
 - Sample answer-key regressions cover all four detector results; full detector reports and actual formatted sample outputs still need local execution.
 - Headings detected by Phase 1 are counted separately from front/back matter, although front/back section labels are assigned Heading 1 styles during Phase 3.

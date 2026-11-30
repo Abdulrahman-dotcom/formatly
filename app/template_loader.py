@@ -18,7 +18,9 @@ PageSize = Literal["A4", "A3", "A5", "Letter", "Legal"]
 Orientation = Literal["portrait", "landscape"]
 BodyAlignment = Literal["justify", "left"]
 Alignment = Literal["left", "center", "right", "justify"]
-PageNumberFormat = Literal["lower-roman", "upper-roman", "decimal"]
+PageNumberFormat = Literal[
+    "lower-roman", "upper-roman", "decimal", "lower-letter", "upper-letter",
+]
 PageNumberPosition = Literal[
     "top-left", "top-center", "top-right",
     "bottom-left", "bottom-center", "bottom-right",

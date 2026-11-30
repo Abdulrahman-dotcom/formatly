@@ -83,7 +83,8 @@ def test_real_samples_format_to_copy_and_preserve_text(tmp_path, sample_name):
     )
     assert formatted_heading_counts[2] == sum(h.level == 2 for h in structure.headings)
     assert formatted_heading_counts[3] == sum(h.level == 3 for h in structure.headings)
-    assert len(after.sections) == len(before.sections)
+    # Phase 4 replaces the source's section layout with cover/front/body sections.
+    assert len(after.sections) == 3
     template = load_template("general-academic")
     for section in after.sections:
         assert section.orientation == WD_ORIENT.PORTRAIT

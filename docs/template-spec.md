@@ -27,14 +27,15 @@ Templates are UTF-8 JSON data files in `templates/`. The loader validates each f
 | `headings.level_1` | Chapter heading style | See [heading style fields](#heading-style-fields) | 14 pt Times New Roman, bold, all caps, centered, page break before, 0 pt before / 12 pt after, 1.0 line spacing |
 | `headings.level_2` | Section heading style | See [heading style fields](#heading-style-fields) | 12 pt Times New Roman, bold, left, 12 pt before / 6 pt after, no page break, 1.0 line spacing |
 | `headings.level_3` | Subsection heading style | See [heading style fields](#heading-style-fields) | 12 pt Times New Roman, bold italic, left, 6 pt before / 6 pt after, no page break, 1.0 line spacing |
-| `front_matter.page_number_format` | Front matter numbering format | `lower-roman`, `upper-roman`, `decimal` | `lower-roman` |
+| `front_matter.page_number_format` | Front matter and optional cover numbering format | `lower-roman`, `upper-roman`, `decimal`, `lower-letter`, `upper-letter` | `lower-roman` |
 | `front_matter.show_number_on_cover` | Whether the cover shows a page number | Boolean | `false` |
 | `front_matter.cover_title_font_size_pt` | Cover title size | Points; 6–72 | 16 |
 | `front_matter.cover_alignment` | Cover title alignment | `left`, `center`, `right`, `justify` | `center` |
 | `front_matter.section_order` | Sequence of front matter sections | Items: `cover`, `title_page`, `certification`, `dedication`, `acknowledgements`, `abstract`, `table_of_contents`, `list_of_figures`, `list_of_tables` | Cover, title page, certification, dedication, acknowledgements, abstract, table of contents, list of figures, list of tables |
-| `main_body.page_number_format` | Main body numbering format | `lower-roman`, `upper-roman`, `decimal` | `decimal` |
+| `main_body.page_number_format` | Main body numbering format | `lower-roman`, `upper-roman`, `decimal`, `lower-letter`, `upper-letter` | `decimal` |
 | `main_body.start_at` | First main-body page number | Integer; at least 1 | 1 |
 | `main_body.number_position` | Main-body page number placement | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` | `bottom-center` |
+
 | `tables.line_spacing` | Line-height multiplier for paragraphs in existing table cells | Multiplier; 0.8–3.0 | 1.0 |
 | `tables.space_after_pt` | Space after paragraphs in table cells | Points; zero or greater | 0 |
 | `tables.first_line_indent_cm` | First-line indent for table-cell paragraphs | Centimetres; zero or greater | 0 |
@@ -56,6 +57,8 @@ Templates are UTF-8 JSON data files in `templates/`. The loader validates each f
 | `code_listing.font_size_pt` | Code listing size | Points; 6–72 | 10 |
 | `code_listing.line_spacing` | Code listing line-height multiplier | Multiplier; 0.8–3.0 | 1.0 |
 | `equations.alignment` | Equation alignment | `left`, `center`, `right` | `center` |
+
+Phase 4 creates Word sections at detected front matter and main body boundaries. It restarts front matter numbering at 1 and main body numbering at `main_body.start_at`. The `main_body.number_position` setting controls page number placement for both numbered sections; top positions use the header, bottom positions use the footer. Each section gets its own unlinked footer, and the cover footer is empty unless `front_matter.show_number_on_cover` is true.
 
 ### Heading style fields
 
