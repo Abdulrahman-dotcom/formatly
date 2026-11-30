@@ -208,6 +208,14 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             score += .18; reasons.append("larger than the most common body font size")
         if followed:
             score += .12; reasons.append("followed by a longer body paragraph")
+        # Short bold labels and short all-caps labels are strong heading cues.
+        # Keep sentence-like emphasis below this promotion path.
+        if short and no_period and facts.get("bold"):
+            score = max(score, .60)
+            reasons.append("short bold heading label")
+        if short and no_period and facts.get("all_caps"):
+            score = max(score, .60)
+            reasons.append("short all-caps heading label")
         score = min(score, 1.0)
         if score < .40:
             continue
