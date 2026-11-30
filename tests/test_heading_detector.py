@@ -103,14 +103,41 @@ def test_section_numbered_heading_is_not_cover_content(tmp_path):
 def test_low_confidence_is_only_needs_review_and_serialized(tmp_path):
     path = tmp_path / "review.docx"
     doc = Document()
-    doc.add_paragraph("MAYBE A HEADING")
+    title = doc.add_paragraph("Project Title")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title.runs[0].font.size = Pt(20)
+    doc.add_paragraph("This normal paragraph gives some context before the possible heading.")
+    possible_heading = doc.add_paragraph("Maybe a heading")
+    possible_heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    doc.add_paragraph(
+        "This normal body paragraph contains more than sixteen words so the candidate receives the following-body signal.")
     doc.save(path)
     structure = detect_structure(path)
     assert structure.headings == []
     assert len(structure.needs_review) == 1
-    assert structure.needs_review[0].confidence < .6
-    assert len(structure.to_dict()["needs_review"]) == 1
+    uncertain = structure.needs_review[0]
+    assert uncertain.text == "Maybe a heading"
+    assert .4 <= uncertain.confidence < .6
+    assert uncertain.confidence == .46
+    assert uncertain.reasons
+    needs_review_json = structure.to_dict()["needs_review"]
+    assert len(needs_review_json) == 1
+    assert needs_review_json[0]["text"] == "Maybe a heading"
+    assert needs_review_json[0]["confidence"] == .46
+    assert needs_review_json[0]["reasons"]
     assert "Needs review:" in build_report(structure)
+    assert "Maybe a heading" in build_report(structure)
+
+
+def test_lone_all_caps_line_scores_point60_and_counts_as_heading(tmp_path):
+    path = tmp_path / "lone-caps-heading.docx"
+    doc = Document()
+    doc.add_paragraph("MAYBE A HEADING")
+    doc.save(path)
+    structure = detect_structure(path)
+    assert [(heading.text, heading.confidence) for heading in structure.headings] == [
+        ("MAYBE A HEADING", .60)]
+    assert structure.needs_review == []
 
 
 def test_bold_short_sentence_can_remain_a_candidate_but_long_emphasis_is_not(tmp_path):

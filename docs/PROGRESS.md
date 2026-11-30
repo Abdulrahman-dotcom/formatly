@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 1, Heading detection
-- **Status:** Short bold labels get 0.60 confidence, rising to 0.65 when followed by a longer body paragraph; short all-caps labels get 0.60. Cover-line grammar is singularized. Local rerun is pending.
+- **Status:** Low-confidence coverage now uses a centered mixed-case candidate with an expected .46 score; a separate test documents the 0.60 lone all-caps heading rule. Detector behavior is unchanged.
 - **Last updated:** 2026-11-30
-- **Last commit:** Rebalance short heading confidence thresholds
+- **Last commit:** Correct low-confidence heading test fixture
 
 ## Phase checklist
 
@@ -30,11 +30,11 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Python remains unavailable here. The user reported 2 failures and 72 passes on the latest run, while all four sample reports matched. The two low-confidence cases now have dedicated confidence assertions (.65 for short bold headings and .60 for short all-caps headings).
+- Python remains unavailable here. The user reported 1 failure and 75 passes; all four sample reports matched. The failure used an all-caps line that now correctly scores .60, so the fixture is replaced with a mixed-case centered candidate whose code-based score is .46.
 
 ## Next steps
 
-- Rerun `pytest -q` to confirm the confidence fixes and the exact-count regression for all four samples. Check that the report says `Cover page: 1 line` for one line and still says `N lines` otherwise.
+- Rerun `pytest -q` to confirm the low-confidence fixture, lone all-caps confidence test, and exact-count regression for all four samples.
 
 ## Decisions made
 
