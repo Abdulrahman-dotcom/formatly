@@ -46,6 +46,19 @@ def _document_paragraph_tokens(path: Path) -> list[str]:
     return [token for text in text_by_paragraph for token in text.split()]
 
 
+def _xml_block_text(blocks) -> str:
+    """Read block text in order, treating Word line breaks as spaces."""
+    word_ns = f"{{{NS['w']}}}"
+    pieces = []
+    for block in blocks:
+        for node in block.iter():
+            if node.tag == f"{word_ns}t":
+                pieces.append(node.text or "")
+            elif node.tag in {f"{word_ns}br", f"{word_ns}cr", f"{word_ns}tab"}:
+                pieces.append(" ")
+    return " ".join("".join(pieces).split())
+
+
 def _section_properties(document_xml):
     body = document_xml.find("w:body", NS)
     props = body.findall("w:p/w:pPr/w:sectPr", NS)
@@ -80,7 +93,7 @@ def _page_fields(xml) -> int:
 
 def _assert_real_page_field(xml):
     assert _page_fields(xml) == 1
-    assert "1" in xml.xpath(".//w:t/text()", namespaces=NS)
+    assert xml.xpath(".//w:t/text()", namespaces=NS) == ["1"]
     assert {item.get(f"{{{NS['w']}}}fldCharType")
             for item in xml.findall(".//w:fldChar", NS)} == {"begin", "separate", "end"}
     field_runs = [run for run in xml.findall(".//w:r", NS)
@@ -176,6 +189,7 @@ def test_samples_preserve_text_detector_counts_and_section_idempotence(tmp_path,
         # Formatting gives these level-1 paragraphs real Heading 1 styles, which
         # Phase 1 correctly classifies as chapters in the formatted document.
         assert after_counts[0] == 4
+        assert after_counts[0] == after_counts[1][0]
         assert after_counts[1:] == before_counts[1:]
     else:
         assert after_counts == before_counts
@@ -231,6 +245,35 @@ def test_sample_section_breaks_precede_front_matter_and_first_chapter(tmp_path, 
         page_break_before = children[index + 1].find("w:pPr/w:pageBreakBefore", NS)
         assert page_break_before is not None
         assert page_break_before.get(f"{{{NS['w']}}}val") in {"0", "false"}
+
+
+def test_sample_d_sections_cover_abstract_and_main_body_from_xml(tmp_path):
+    source = _sample(SAMPLES[3])
+    structure = detect_structure(source)
+    output = tmp_path / "sample-d-section-ranges.docx"
+
+    format_document(source, "general-academic", output)
+
+    document_xml, _, _ = _read_package(output)
+    body = document_xml.find("w:body", NS)
+    children = list(body)
+    carrier_indexes = [index for index, child in enumerate(children)
+                       if child.tag == f"{{{NS['w']}}}p"
+                       and child.find("w:pPr/w:sectPr", NS) is not None]
+    assert len(carrier_indexes) == 2
+
+    cover_blocks = children[:carrier_indexes[0] + 1]
+    front_blocks = children[carrier_indexes[0] + 1:carrier_indexes[1] + 1]
+    body_blocks = [child for child in children[carrier_indexes[1] + 1:]
+                   if child.tag != f"{{{NS['w']}}}sectPr"]
+    cover_text = _xml_block_text(cover_blocks).casefold()
+    front_text = _xml_block_text(front_blocks).casefold()
+    main_text = _xml_block_text(body_blocks).casefold()
+
+    assert structure.title.casefold() in cover_text
+    assert "abstract" in front_text
+    assert "introduction" in main_text
+    assert "references" in main_text
 
 
 def _write_custom_template(tmp_path, *, show_cover=False, number_position="bottom-center",
