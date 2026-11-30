@@ -1,19 +1,19 @@
 # PROGRESS.md: Formatly build log
 
-The AI assistant updates this file at the end of every task and before stopping. It is the single source of truth for "where are we". Keep it short and current.
+The AI assistant updates this file at the end of every task and before stopping. It is the single source of truth for project status.
 
 ## Current status
 
-- **Current phase:** Phase 3, Styles
-- **Status:** Phase 2 template loading is implemented: one validated JSON template, Pydantic v2 models, friendly loader errors, listing, CLI summary, documentation, and tests. Default values still need comparison with real school format guides.
+- **Current phase:** Phase 4, Sections and page numbering
+- **Status:** Phase 3 styling and copy-based DOCX formatting are implemented. Automated tests were added but have not been executed in this environment because Python is unavailable. General academic template values remain unverified against school format guides.
 - **Last updated:** 2026-11-30
-- **Last commit:** Complete Phase 2 template loading
+- **Last commit:** Implement Phase 3 styling and formatting engine
 
 ## Phase checklist
 
 - [x] 1. Heading detection
 - [x] 2. Template loading (general academic template)
-- [ ] 3. Styles (margins, spacing, fonts, headings)
+- [x] 3. Styles (margins, spacing, fonts, headings)
 - [ ] 4. Sections and page numbering
 - [ ] 5. Front matter pages
 - [ ] 6. Table of contents, list of figures, list of tables
@@ -31,16 +31,20 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Single v1 template data file: `templates/general-academic.json`; the three obsolete empty template placeholders were removed.
 - Template fields, units, allowed values, constraints, and verification note: `docs/template-spec.md`.
 - Template loading tests for defaults, listing, invalid inputs, round-trip validation, and CLI behavior: `tests/test_template_loader.py`.
+- Template-driven page geometry and Normal, Heading 1–3, and Caption styles with East Asian font settings: `app/formatting/styles.py`.
+- Copy-based formatting API and CLI: `app/formatting/engine.py`. It detects structure, restyles headings/body/captions/tables, preserves originals and text, reports warnings, and supports safe split-chapter merging.
+- Table cell spacing/indent values are template data under `tables` in the schema and general academic JSON.
+- Formatting tests cover all four samples (skipping each missing file), source hash preservation, text checks, styles, section geometry, table settings, emphasis preservation, image retention, errors, CLI output, and idempotence: `tests/test_formatting.py`.
 
 ## In progress
 
-- Python remains unavailable here; Phase 2 tests have not been executed in this environment.
+- Python is unavailable in this environment; Phase 3 tests and sample formatting have not been run. Static review and `git diff --check` were completed.
 
 ## Next steps
 
-- Phase 3 task 1: apply template page margins from `margins_cm` without hard-coded layout values.
-- Phase 3 task 2: apply body font, size, alignment, spacing, and first-line indent from the template.
-- Phase 3 task 3: apply level 1–3 heading styles from the template; leave sections, page numbering, and front matter for their later phases.
+- Phase 4 task 1: split existing sections at the front matter/main body boundary without changing paragraph text.
+- Phase 4 task 2: apply roman page numbering to front matter, Arabic numbering starting at the template value for the body, and hide the cover number.
+- Phase 4 task 3: add tests for section breaks and numbering across sample documents.
 
 ## Decisions made
 
@@ -55,16 +59,19 @@ The AI assistant updates this file at the end of every task and before stopping.
 - With chapter headings present, unnumbered headings default to level 2; visual ranking is reserved for documents without chapter or numbered headings.
 - `--list` prints per-heading confidence/reasons, cover page lines, and needs-review items while leaving the default report format unchanged.
 - Short bold labels without sentence punctuation receive at least .60 confidence, rising to .65 when followed by a longer body paragraph; short all-caps labels without sentence punctuation receive at least .60. Full sentences do not receive these floors.
-- Phase 2 template values are data; the loader validates them but does not apply formatting. Values in the general template are defaults to verify against school format guides.
+- Template values are data; the loader validates them and the formatting engine applies them. General template values remain defaults to verify against school guides.
+- Phase 3 formats a separate output copy and leaves source content wording untouched. Unsupported inline Word content is skipped and reported.
 
 ## Known issues
 
-- Phase 2 tests and CLI have not been executed here because the configured Python interpreter is unavailable.
-- General academic template defaults remain unverified against real school format guides.
-- The answer-key regressions are parameterized so missing files skip individually. They assert requested counts, titles, back matter, sample B cover lines, and sample C list/prose/table traps; full report comparison still needs a local run.
+- Phase 3 tests and CLI have not been executed here because the configured Python interpreter is unavailable.
+- The general academic template's defaults remain unverified against real school format guides.
+- Sample answer-key regressions cover all four detector results; full detector reports and actual formatted sample outputs still need local execution.
+- Headings detected by Phase 1 are counted separately from front/back matter, although front/back section labels are assigned Heading 1 styles during Phase 3.
 
 ## How to run
 
 - Activate environment: `.venv\Scripts\Activate.ps1`
-- Run tests: `pytest`
+- Run tests: `.venv\Scripts\python.exe -m pytest -q`
+- Format a copy: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic`
 - Run the app: `uvicorn app.main:app --reload`

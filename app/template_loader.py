@@ -89,6 +89,14 @@ class MainBodySettings(TemplateModel):
     number_position: PageNumberPosition
 
 
+class TableTextSettings(TemplateModel):
+    """Paragraph spacing for text inside existing table cells."""
+
+    line_spacing: float = Field(ge=0.8, le=3.0)
+    space_after_pt: float = Field(ge=0)
+    first_line_indent_cm: float = Field(ge=0)
+
+
 class CaptionSettings(TemplateModel):
     font_size_pt: float = Field(ge=6, le=72)
     bold: bool
@@ -133,6 +141,7 @@ class Template(TemplateModel):
     headings: HeadingSettings
     front_matter: FrontMatterSettings
     main_body: MainBodySettings
+    tables: TableTextSettings
     captions: CaptionSettings
     references: ReferenceSettings
     table_of_contents: TableOfContentsSettings

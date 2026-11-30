@@ -35,6 +35,9 @@ Templates are UTF-8 JSON data files in `templates/`. The loader validates each f
 | `main_body.page_number_format` | Main body numbering format | `lower-roman`, `upper-roman`, `decimal` | `decimal` |
 | `main_body.start_at` | First main-body page number | Integer; at least 1 | 1 |
 | `main_body.number_position` | Main-body page number placement | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` | `bottom-center` |
+| `tables.line_spacing` | Line-height multiplier for paragraphs in existing table cells | Multiplier; 0.8–3.0 | 1.0 |
+| `tables.space_after_pt` | Space after paragraphs in table cells | Points; zero or greater | 0 |
+| `tables.first_line_indent_cm` | First-line indent for table-cell paragraphs | Centimetres; zero or greater | 0 |
 | `captions.font_size_pt` | Figure and table caption size | Points; 6–72 | 11 |
 | `captions.bold` | Bold captions | Boolean | `false` |
 | `captions.italic` | Italic captions | Boolean | `false` |

@@ -1,0 +1,364 @@
+"""Copy-based DOCX styling using detected structure and template data."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+from pathlib import Path
+import sys
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.oxml.table import CT_Tbl
+from docx.oxml.text.paragraph import CT_P
+from docx.shared import Cm, Pt
+from docx.table import Table
+from docx.text.paragraph import Paragraph
+from docx.text.run import Run
+
+from app.analysis.heading_detector import detect_structure
+from app.analysis.reader import read_document
+from app.analysis.structure import DocumentStructure
+from app.formatting.styles import apply_template_styles, set_run_font_name
+from app.template_loader import TemplateLoadError, load_template
+
+
+@dataclass
+class FormatCounts:
+    headings_level_1: int = 0
+    headings_level_2: int = 0
+    headings_level_3: int = 0
+    body_paragraphs: int = 0
+    captions: int = 0
+    table_cells: int = 0
+    merged_chapter_titles: int = 0
+    empty_paragraphs: int = 0
+
+
+@dataclass
+class FormatResult:
+    output_path: Path
+    counts: FormatCounts
+    warnings: list[str] = field(default_factory=list)
+
+
+_UNSAFE_INLINE_TAGS = {
+    "drawing", "pict", "object", "txbxContent", "oMath", "oMathPara",
+    "footnoteReference", "endnoteReference", "commentRangeStart", "commentRangeEnd",
+    "bookmarkStart", "bookmarkEnd", "permStart", "permEnd", "fldSimple",
+    "instrText", "sdt", "altChunk", "customXml", "smartTag",
+}
+def _local_name(element) -> str:
+    return element.tag.rsplit("}", 1)[-1]
+
+
+def _has_unsupported_content(paragraph: Paragraph) -> bool:
+    return any(_local_name(node) in _UNSAFE_INLINE_TAGS
+               for node in paragraph._p.iter() if node is not paragraph._p)
+
+
+def _set_font_on_paragraph(paragraph: Paragraph, font_name: str) -> None:
+    for run_element in paragraph._p.xpath(".//w:r"):
+        set_run_font_name(Run(run_element, paragraph), font_name)
+
+
+def _clear_run_property(run: Run, property_name: str) -> None:
+    rpr = run._element.rPr
+    if rpr is None:
+        return
+    tag = qn(f"w:{property_name}")
+    element = rpr.find(tag)
+    if element is not None:
+        rpr.remove(element)
+
+
+def _clear_run_direct_formatting(paragraph: Paragraph, *, heading: bool = False) -> None:
+    for run_element in paragraph._p.xpath(".//w:r"):
+        run = Run(run_element, paragraph)
+        for property_name in ("rFonts", "sz", "szCs", "color"):
+            _clear_run_property(run, property_name)
+        if heading:
+            for property_name in ("b", "bCs", "i", "iCs", "caps", "smallCaps"):
+                _clear_run_property(run, property_name)
+
+
+def _clear_paragraph_format(paragraph: Paragraph, *, keep_indents: bool = False) -> None:
+    fmt = paragraph.paragraph_format
+    fmt.alignment = None
+    fmt.line_spacing = None
+    fmt.space_before = None
+    fmt.space_after = None
+    fmt.page_break_before = None
+    if not keep_indents:
+        fmt.left_indent = None
+        fmt.right_indent = None
+        fmt.first_line_indent = None
+
+
+def _is_list_paragraph(paragraph: Paragraph) -> bool:
+    ppr = paragraph._p.pPr
+    if ppr is not None and ppr.numPr is not None:
+        return True
+    style_name = paragraph.style.name.casefold() if paragraph.style else ""
+    return style_name.startswith(("list", "bullet", "number"))
+
+
+def _set_style(paragraph: Paragraph, style_name: str) -> None:
+    paragraph.style = style_name
+
+
+def _body_children(document):
+    for position, child in enumerate(document.element.body.iterchildren()):
+        if isinstance(child, CT_P):
+            yield position, "paragraph", Paragraph(child, document)
+        elif isinstance(child, CT_Tbl):
+            yield position, "table", Table(child, document)
+        elif _local_name(child) == "sectPr":
+            # Word's required section-properties node is document structure,
+            # not user content that needs a warning.
+            continue
+        else:
+            yield position, "unknown", child
+
+
+def _style_tables(document, template, warnings: list[str]) -> int:
+    seen_cells = set()
+    styled = 0
+    pending_tables = list(document.tables)
+    while pending_tables:
+        table = pending_tables.pop()
+        for row in table.rows:
+            for cell in row.cells:
+                cell_key = cell._tc
+                if cell_key in seen_cells:
+                    continue
+                seen_cells.add(cell_key)
+                styled += 1
+                pending_tables.extend(cell.tables)
+                for paragraph in cell.paragraphs:
+                    if _has_unsupported_content(paragraph):
+                        warnings.append("A table cell contains unsupported Word content; that paragraph was left unchanged.")
+                        continue
+                    for run_element in paragraph._p.xpath(".//w:r"):
+                        run = Run(run_element, paragraph)
+                        set_run_font_name(run, template.body.font_name)
+                        run.font.size = Pt(template.body.font_size_pt)
+                    paragraph.paragraph_format.line_spacing = template.tables.line_spacing
+                    paragraph.paragraph_format.space_after = Pt(template.tables.space_after_pt)
+                    paragraph.paragraph_format.first_line_indent = Cm(template.tables.first_line_indent_cm)
+    return styled
+
+
+def _cover_positions(structure: DocumentStructure, paragraphs: dict[int, Paragraph]) -> set[int]:
+    """Match reported cover text in document order, retaining duplicate lines."""
+    positions: set[int] = set()
+    cursor = -1
+    for expected in structure.cover_page_lines:
+        for position in sorted(paragraphs):
+            if position <= cursor:
+                continue
+            lines = [line.strip() for line in paragraphs[position].text.splitlines()]
+            if expected in lines:
+                positions.add(position)
+                cursor = position
+                break
+    return positions
+
+
+def _merge_split_heading(heading, paragraphs: dict[int, Paragraph], warnings: list[str]) -> bool:
+    if len(heading.positions) < 2:
+        return False
+    if heading.positions[1] != heading.positions[0] + 1:
+        warnings.append(f"Split chapter heading has intervening content and was not merged: {heading.text}")
+        return False
+    first = paragraphs.get(heading.positions[0])
+    following = paragraphs.get(heading.positions[1])
+    if first is None or following is None or first._p.getparent() is not following._p.getparent():
+        warnings.append(f"Could not safely merge split chapter heading: {heading.text}")
+        return False
+    if _has_unsupported_content(first) or _has_unsupported_content(following):
+        warnings.append(f"Split chapter heading contains unsupported content and was not merged: {heading.text}")
+        return False
+    if following._p.xpath(".//w:hyperlink"):
+        warnings.append(f"Split chapter title contains a hyperlink and was not merged: {heading.text}")
+        return False
+    run = first.add_run()
+    run.add_break()
+    run.add_text(following.text)
+    following._p.getparent().remove(following._p)
+    return True
+
+
+def _caption_location_warnings(document, structure: DocumentStructure, warnings: list[str], template) -> None:
+    blocks = list(_body_children(document))
+    paragraph_by_position = {pos: value for pos, kind, value in blocks if kind == "paragraph"}
+    table_positions = {pos for pos, kind, _ in blocks if kind == "table"}
+    caption_positions = {caption.position: caption for caption in structure.captions}
+    for pos, caption in caption_positions.items():
+        kind = caption.facts.get("caption_type")
+        if kind == "figure" and template.captions.figure_caption_position == "below":
+            has_image_next = any(_has_unsupported_content(p) and p._p.xpath(".//w:drawing")
+                                 for p in [paragraph_by_position.get(pos + 1)] if p is not None)
+            if not has_image_next:
+                warnings.append(f"Figure caption at paragraph {pos} is not followed by a visible image; it was not moved.")
+        elif kind == "figure" and template.captions.figure_caption_position == "above":
+            has_image_previous = any(_has_unsupported_content(p) and p._p.xpath(".//w:drawing")
+                                     for p in [paragraph_by_position.get(pos - 1)] if p is not None)
+            if not has_image_previous:
+                warnings.append(f"Figure caption at paragraph {pos} is not preceded by a visible image; it was not moved.")
+        elif kind == "table" and template.captions.table_caption_position == "below":
+            if pos - 1 not in table_positions:
+                warnings.append(f"Table caption at paragraph {pos} is not directly below a table; it was not moved.")
+        elif kind == "table" and template.captions.table_caption_position == "above":
+            if pos + 1 not in table_positions:
+                warnings.append(f"Table caption at paragraph {pos} is not directly above a table; it was not moved.")
+
+
+def format_document(input_path: str | Path, template_id: str,
+                    output_path: str | Path | None = None) -> FormatResult:
+    """Format a new copy of a DOCX, leaving its input file untouched."""
+    source = Path(input_path)
+    if source.suffix.casefold() != ".docx":
+        raise ValueError("Please choose a .docx Word document.")
+    if not source.is_file():
+        raise FileNotFoundError(f"File not found: {source}")
+    if source.stat().st_size == 0:
+        raise ValueError("The .docx file is empty (0 bytes).")
+    template = load_template(template_id)
+    structure = detect_structure(source)
+    try:
+        document = Document(str(source))
+    except Exception as exc:
+        # The analysis reader gives the project's friendly damaged/password message.
+        read_document(source)
+        raise ValueError("The file is damaged or password-protected.") from exc
+
+    destination = (Path(output_path) if output_path is not None else
+                   Path(__file__).resolve().parents[2] / "storage" / "outputs" /
+                   f"{source.stem}-formatted.docx")
+    if destination.resolve() == source.resolve():
+        raise ValueError("The output path must be different from the uploaded input file.")
+    warnings: list[str] = []
+    counts = FormatCounts(
+        headings_level_1=sum(h.level == 1 for h in structure.headings),
+        headings_level_2=sum(h.level == 2 for h in structure.headings),
+        headings_level_3=sum(h.level == 3 for h in structure.headings),
+        captions=len(structure.captions),
+    )
+    apply_template_styles(document, template)
+    blocks = list(_body_children(document))
+    paragraphs = {pos: value for pos, kind, value in blocks if kind == "paragraph"}
+    for pos, kind, value in blocks:
+        if kind == "unknown":
+            warnings.append(f"Unsupported document element at position {pos} was left unchanged.")
+    for section in document.sections:
+        for label, story in (("header", section.header), ("footer", section.footer)):
+            paragraphs_with_content = any(
+                paragraph.text.strip() or _has_unsupported_content(paragraph)
+                for paragraph in story.paragraphs
+            )
+            tables_with_content = any(cell.text.strip() for table in story.tables
+                                      for row in table.rows for cell in row.cells)
+            if paragraphs_with_content or tables_with_content:
+                warnings.append(f"Existing {label} content was left unchanged.")
+    cover_positions = _cover_positions(structure, paragraphs)
+    if structure.cover_lines:
+        warnings.append(f"Cover page: {structure.cover_lines} line(s) identified; title and cover formatting were preserved.")
+    if structure.needs_review:
+        warnings.append(f"{len(structure.needs_review)} uncertain item(s) were left unchanged for review.")
+
+    heading_by_position = {}
+    for heading in structure.headings:
+        for position in heading.positions:
+            heading_by_position[position] = heading
+    front_back = {item.position for item in structure.front_matter + structure.back_matter}
+    caption_positions = {item.position for item in structure.captions}
+    title_positions: set[int] = set()
+    if structure.title:
+        for pos, paragraph in paragraphs.items():
+            if paragraph.text.strip() == structure.title.strip():
+                title_positions.add(pos)
+                break
+    # Check original caption adjacency before any safe chapter-paragraph merge
+    # changes the body's child positions.
+    _caption_location_warnings(document, structure, warnings, template)
+    for heading in structure.headings:
+        if _merge_split_heading(heading, paragraphs, warnings):
+            counts.merged_chapter_titles += 1
+            # Removed position should not be processed below.
+            paragraphs.pop(heading.positions[1], None)
+
+    for pos, paragraph in list(paragraphs.items()):
+        if not paragraph.text.strip():
+            if not _has_unsupported_content(paragraph):
+                counts.empty_paragraphs += 1
+            else:
+                warnings.append(f"An empty-looking paragraph at position {pos} contains unsupported content and was left unchanged.")
+            continue
+        if _has_unsupported_content(paragraph):
+            warnings.append(f"Paragraph at position {pos} contains unsupported Word content; it was left unchanged.")
+            continue
+        heading = heading_by_position.get(pos)
+        if heading is not None:
+            _set_style(paragraph, f"Heading {heading.level}")
+            _clear_paragraph_format(paragraph)
+            _clear_run_direct_formatting(paragraph, heading=True)
+            continue
+        if pos in front_back:
+            _set_style(paragraph, "Heading 1")
+            _clear_paragraph_format(paragraph)
+            _clear_run_direct_formatting(paragraph, heading=True)
+            continue
+        if pos in caption_positions:
+            _set_style(paragraph, "Caption")
+            _clear_paragraph_format(paragraph)
+            _clear_run_direct_formatting(paragraph, heading=True)
+            continue
+        if pos in title_positions or pos in cover_positions:
+            _set_font_on_paragraph(paragraph, template.body.font_name)
+            continue
+        list_paragraph = _is_list_paragraph(paragraph)
+        if not list_paragraph or paragraph.style.name.casefold() == "normal":
+            _set_style(paragraph, "Normal")
+        if list_paragraph:
+            # Preserve list indentation and numbering while applying body rhythm.
+            paragraph.paragraph_format.line_spacing = template.body.line_spacing
+            paragraph.paragraph_format.space_before = None
+            paragraph.paragraph_format.space_after = Pt(template.body.space_after_pt)
+            paragraph.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if template.body.alignment == "justify" else WD_ALIGN_PARAGRAPH.LEFT
+        else:
+            _clear_paragraph_format(paragraph)
+        _clear_run_direct_formatting(paragraph)
+        counts.body_paragraphs += 1
+    counts.table_cells = _style_tables(document, template, warnings)
+    if counts.empty_paragraphs:
+        warnings.append(f"Kept {counts.empty_paragraphs} empty paragraph(s) in place.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    document.save(str(destination))
+    return FormatResult(destination, counts, warnings)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Apply a Formatly template to a copy of a Word document")
+    parser.add_argument("document", type=Path)
+    parser.add_argument("--template", required=True, help="template id, such as general-academic")
+    parser.add_argument("--output", type=Path, help="output DOCX path")
+    args = parser.parse_args(argv)
+    try:
+        result = format_document(args.document, args.template, args.output)
+    except (ValueError, OSError, TemplateLoadError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    counts = result.counts
+    print(f"Headings: level 1: {counts.headings_level_1}, level 2: {counts.headings_level_2}, level 3: {counts.headings_level_3}")
+    print(f"Body paragraphs: {counts.body_paragraphs}")
+    print(f"Captions: {counts.captions}; table cells: {counts.table_cells}; merged chapter titles: {counts.merged_chapter_titles}")
+    for warning in result.warnings:
+        print(f"Warning: {warning}")
+    print(f"Output: {result.output_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
