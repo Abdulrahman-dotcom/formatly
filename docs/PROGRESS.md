@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 9, export and API
-- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that the full suite passes (`pytest -q`: 156 passed, 0 failed). The user also checked formatted sample B in Word: the cover has no page number, front matter is numbered i, ii, iii, Chapter One starts at 1, and there are no blank pages. The implementation is at commit `06b063d` (`Add sample D section range regression`); commit `7016636` only added documentation files (`docs/prompts/phase-9-export-and-api.md` and `docs/prompts/design-brief.md`). Phase 9 export and API implementation is complete; new tests still need a local run because Python is unavailable in this workspace.
+- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that the full suite passes (`pytest -q`: 156 passed, 0 failed). The user also checked formatted sample B in Word: the cover has no page number, front matter is numbered i, ii, iii, Chapter One starts at 1, and there are no blank pages. Phase 9 is implemented and committed at `80866d8`; the user reports `pytest` produced 1 failure and 176 passes. The remaining failure is real LibreOffice PDF conversion on Windows; diagnostics, persistent profile reuse, and retry handling are in progress. Code review found one likely cause: the exporter treated a nonzero LibreOffice exit code as failure even if it produced a non-empty PDF. Runtime diagnostic output is still needed to confirm. Python is unavailable in this workspace, so local verification remains pending.
 - **Last updated:** 2026-12-01
-- **Last commit:** Implement Phase 9 export and API
+- **Last commit:** Fix LibreOffice PDF conversion diagnostics (local verification pending)
 
 ## Phase checklist
 
@@ -40,7 +40,8 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 4 replaces source section breaks with detector-driven cover, front matter, and main body sections, applies page-number formats and starts from template values, creates independent footer parts, preserves existing header content, and reports section counts/numbering: `app/formatting/sections.py`, `app/formatting/engine.py`.
 - Phase 4 XML tests cover samples A–D, page fields, section geometry, section boundaries, footer independence, text/detector-count preservation, idempotence, missing section anchors, existing sections/footers, cover numbering, and top/bottom positions: `tests/test_sections.py`.
 - Phase 4 sample tests use `cm / 2.54 * 1440` for Word twips and tokenize `w:br`, `w:cr`, and `w:tab` as whitespace; detector comparisons account for sample D's newly styled Heading 1 paragraphs being classified as chapters. XML section-range checks cover sample D's title/cover, Abstract, and main-body paragraphs: `tests/test_sections.py`.
-- Phase 9 runs the existing detector and formatting engine, writes safe per-job Word outputs, optionally converts those outputs to PDF through isolated headless LibreOffice profiles, and returns report counts, warnings, and timing: `app/pipeline.py`, `app/export/docx_export.py`, and `app/export/pdf_export.py`.
+- Phase 9 runs the existing detector and formatting engine, writes safe per-job Word outputs, optionally converts those outputs to PDF through a locked persistent LibreOffice profile, and returns report counts, warnings, and timing: `app/pipeline.py`, `app/export/docx_export.py`, and `app/export/pdf_export.py`.
+- PDF conversion diagnostics now include exit code, timeout status, stdout/stderr tails, a redacted command line, elapsed time, output presence/size, and attempt count. `python -m app.export.pdf_export <path-to-docx>` runs a real diagnostic conversion. Conversion failures retry with a fresh profile; normal conversions reuse `storage/.lo-profile`. The job cleaner scans only `storage/jobs/` and cannot remove the shared profile.
 - Phase 9 adds configurable settings, UUID job storage, retention cleanup and deletion, upload validation, concurrency limiting, health/templates/jobs/download endpoints, security headers, optional CORS, and conditional static frontend hosting: `app/config.py`, `app/jobs.py`, and `app/main.py`.
 - Phase 9 endpoints: `GET /api/health`, `GET /api/templates`, `POST /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/download/docx`, `GET /api/jobs/{id}/download/pdf`, and `DELETE /api/jobs/{id}`.
 - Phase 9 API documentation, environment examples, and run instructions are in `docs/API.md`, `.env.example`, and `README.md`. `storage/jobs/` is explicitly Git-ignored.
@@ -51,7 +52,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Phase 9 implementation is complete. Python is unavailable in this environment, so the new tests and full regression suite were not executed here; static review and `git diff --check` were completed. Phase 4 and the earlier full suite were verified green by the user as recorded above.
+- Phase 9 API and export implementation is complete. A Windows PDF conversion fix is in progress after the user reported 1 failure and 176 passes; the new diagnostics and persistent LibreOffice profile still need user-side execution. Python is unavailable in this environment, so only static review and `git diff --check` can be run here.
 
 ## Next steps
 

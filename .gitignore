@@ -11,6 +11,7 @@ __pycache__/
 storage/uploads/*
 storage/outputs/*
 storage/jobs/
+storage/.lo-profile/
 !storage/uploads/.gitkeep
 !storage/outputs/.gitkeep
 samples/

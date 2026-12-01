@@ -86,7 +86,8 @@ def run_job(input_path: str | Path, template_id: str,
                 pdf_path, page_count = export_pdf(output_docx, folder)
             except PdfExportError as exc:
                 import logging
-                logging.getLogger("formatly.pipeline").warning("PDF export failed: %s", exc)
+                logging.getLogger("formatly.pipeline").error(
+                    "PDF export failed; diagnostic details: %r", exc.diagnostic_dict())
                 warnings.append(str(exc))
         report = _report(structure, formatted)
         report["warnings"] = warnings

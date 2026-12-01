@@ -198,8 +198,13 @@ def test_get_expired_job_cleanup_and_delete(client, monkeypatch):
     monkeypatch.setattr(settings, "job_retention_hours", 0)
     stale = Path(settings.jobs_dir) / ("a" * 32)
     stale.mkdir()
+    profile = Path(settings.storage_dir) / ".lo-profile"
+    profile.mkdir(parents=True, exist_ok=True)
+    profile_file = profile / "keep.txt"
+    profile_file.write_text("persistent profile", encoding="utf-8")
     cleanup_expired_jobs()
     assert not stale.exists()
+    assert profile_file.exists()
 
     monkeypatch.setattr(settings, "job_retention_hours", 24)
     fresh_response = upload(client)

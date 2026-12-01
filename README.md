@@ -10,6 +10,8 @@ Use Python 3.11 or newer. LibreOffice is required only for PDF output; DOCX outp
 
 On Windows, install LibreOffice from the official LibreOffice download page and make sure `soffice.exe` is available on `PATH`, or set `SOFFICE_PATH` in a `.env` file to its full path (commonly `C:\Program Files\LibreOffice\program\soffice.exe`). On Linux install the `libreoffice` package from your distribution. On macOS install LibreOffice in `/Applications`; Formatly checks its standard application path. Set `PDF_EXPORT_TIMEOUT_SECONDS` if conversions need a different time limit.
 
+PDF conversions reuse `storage/.lo-profile/` behind a process-wide lock. To collect details from one real conversion, run `python -m app.export.pdf_export "C:\path\to\input.docx"` from the project folder and share its printed diagnostics.
+
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1

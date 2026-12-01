@@ -36,6 +36,9 @@ class Settings:
     job_retention_hours: float = field(default_factory=lambda: _float("JOB_RETENTION_HOURS", 24, 0))
     cleanup_interval_hours: float = field(default_factory=lambda: _float("CLEANUP_INTERVAL_HOURS", 1, 0.01))
     pdf_export_timeout_seconds: int = field(default_factory=lambda: _int("PDF_EXPORT_TIMEOUT_SECONDS", 120, 1))
+    pdf_conversion_retries: int = field(default_factory=lambda: _int("PDF_CONVERSION_RETRIES", 1, 0))
+    lo_profile_cleanup_retries: int = field(default_factory=lambda: _int("LO_PROFILE_CLEANUP_RETRIES", 3, 1))
+    lo_profile_cleanup_delay_seconds: float = field(default_factory=lambda: _float("LO_PROFILE_CLEANUP_DELAY_SECONDS", 0.25, 0))
     soffice_path: str | None = field(default_factory=lambda: os.getenv("SOFFICE_PATH") or None)
     allowed_origins: list[str] = field(default_factory=lambda: [x.strip() for x in
         os.getenv("ALLOWED_ORIGINS", "").split(",") if x.strip()])

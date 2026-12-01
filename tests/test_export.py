@@ -1,11 +1,24 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
 
 import pytest
 
+from app.config import settings
 from app.export import docx_export, pdf_export
+
+
+@pytest.fixture(autouse=True)
+def use_temporary_pdf_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "storage_dir", tmp_path / "profile storage")
+    monkeypatch.setattr(settings, "pdf_conversion_retries", 1)
+    monkeypatch.setattr(settings, "lo_profile_cleanup_retries", 3)
+    monkeypatch.setattr(settings, "lo_profile_cleanup_delay_seconds", 0)
 
 
 def test_docx_export_sanitizes_name_and_copies(tmp_path):
@@ -27,19 +40,32 @@ def test_pdf_export_uses_fake_soffice_and_returns_page_count(tmp_path, monkeypat
     source = tmp_path / "formatted.docx"
     source.write_bytes(b"docx")
     monkeypatch.setattr(pdf_export, "find_soffice", lambda: "fake-soffice")
+    profile_args = []
 
     def fake_run(args, **kwargs):
         assert isinstance(args, list)
         assert "--headless" in args and "--norestore" in args
-        assert any(arg.startswith("-env:UserInstallation=file:///") for arg in args)
-        (tmp_path / "formatted.pdf").write_bytes(b"%PDF /Type /Page /Type /Pages /Type /Page ")
+        profile_arg = next(arg for arg in args if arg.startswith("-env:UserInstallation=file:///"))
+        profile_args.append(profile_arg)
+        expected_uri = (settings.storage_dir / ".lo-profile").resolve().as_uri()
+        assert profile_arg == f"-env:UserInstallation={expected_uri}"
+        output_dir = Path(args[args.index("--outdir") + 1])
+        (output_dir / "formatted.pdf").write_bytes(b"%PDF /Type /Page /Type /Pages /Type /Page ")
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     monkeypatch.setattr(pdf_export.subprocess, "run", fake_run)
-    output, pages = pdf_export.export_pdf(source, tmp_path, timeout_seconds=3)
+    result = pdf_export.export_pdf(source, tmp_path, timeout_seconds=3)
+    output, pages = result
     assert output.name == "formatted.pdf"
     assert pages == 2
-    assert not list(tmp_path.glob("formatly-lo-profile-*"))
+    assert result.diagnostics.return_code == 0
+    assert result.diagnostics.output_exists and result.diagnostics.output_size_bytes > 0
+    assert result.diagnostics.command_line.endswith("<input.docx>")
+    assert str(source) not in result.diagnostics.command_line
+    assert (settings.storage_dir / ".lo-profile").is_dir()
+    second = pdf_export.export_pdf(source, tmp_path / "second-job", timeout_seconds=3)
+    assert second.pdf_path.is_file()
+    assert profile_args[0] == profile_args[1]
 
 
 def test_pdf_export_missing_converter_is_friendly(tmp_path, monkeypatch):
@@ -53,13 +79,21 @@ def test_pdf_export_timeout_is_friendly_and_cleans_profile(tmp_path, monkeypatch
     source.write_bytes(b"docx")
     monkeypatch.setattr(pdf_export, "find_soffice", lambda: "fake-soffice")
 
+    stdout = "\n".join(f"out-{index}" for index in range(25)).encode()
+    stderr = "\n".join(f"err-{index}" for index in range(24)).encode()
+
     def timeout(*args, **kwargs):
-        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"], output=stdout, stderr=stderr)
 
     monkeypatch.setattr(pdf_export.subprocess, "run", timeout)
-    with pytest.raises(pdf_export.PdfExportError, match="timed out"):
+    with pytest.raises(pdf_export.PdfExportError, match="timed out") as error:
         pdf_export.export_pdf(source, tmp_path, timeout_seconds=1)
-    assert not list(tmp_path.glob("formatly-lo-profile-*"))
+    assert error.value.timed_out is True
+    assert error.value.return_code is None
+    assert error.value.diagnostics.attempts == 2
+    assert len(error.value.stdout_tail) == 20 and error.value.stdout_tail[0] == "out-5"
+    assert len(error.value.stderr_tail) == 20 and error.value.stderr_tail[-1] == "err-23"
+    assert not (settings.storage_dir / ".lo-profile").exists()
 
 
 @pytest.mark.parametrize("returncode,write_file", [(1, False), (0, False)])
@@ -74,5 +108,158 @@ def test_pdf_export_failure_or_missing_output_is_friendly(tmp_path, monkeypatch,
         return subprocess.CompletedProcess(args, returncode, b"", b"failed")
 
     monkeypatch.setattr(pdf_export.subprocess, "run", fake_run)
-    with pytest.raises(pdf_export.PdfExportError):
+    with pytest.raises(pdf_export.PdfExportError) as error:
         pdf_export.export_pdf(source, tmp_path, timeout_seconds=2)
+    assert error.value.return_code == returncode
+    assert error.value.stderr_tail == ["failed"]
+    assert error.value.output_exists is False
+    assert error.value.__cause__ is error.value.cause
+
+
+def test_pdf_export_retries_with_a_fresh_persistent_profile(tmp_path, monkeypatch):
+    source = tmp_path / "retry.docx"
+    source.write_bytes(b"docx")
+    profile = settings.storage_dir / ".lo-profile"
+    monkeypatch.setattr(pdf_export, "find_soffice", lambda: "C:/Program Files/LibreOffice/soffice.exe")
+    calls = 0
+
+    def fake_run(args, **kwargs):
+        nonlocal calls
+        calls += 1
+        marker = profile / "attempt-marker"
+        if calls == 1:
+            marker.write_text("failed", encoding="utf-8")
+            return subprocess.CompletedProcess(args, 1, b"first stdout", b"first stderr")
+        assert not marker.exists()
+        (tmp_path / "retry.pdf").write_bytes(b"%PDF /Type /Page")
+        return subprocess.CompletedProcess(args, 0, b"second stdout", b"second stderr")
+
+    monkeypatch.setattr(pdf_export.subprocess, "run", fake_run)
+    result = pdf_export.export_pdf(source, tmp_path, timeout_seconds=3)
+    assert calls == 2
+    assert result.diagnostics.attempts == 2
+    assert result.diagnostics.stdout_tail == ["second stdout"]
+    assert profile.is_dir()
+
+
+def test_pdf_export_accepts_nonzero_exit_if_pdf_is_valid(tmp_path, monkeypatch):
+    source = tmp_path / "valid.docx"
+    source.write_bytes(b"docx")
+    monkeypatch.setattr(pdf_export, "find_soffice", lambda: "soffice.exe")
+
+    def fake_run(args, **kwargs):
+        (tmp_path / "valid.pdf").write_bytes(b"%PDF /Type /Page")
+        return subprocess.CompletedProcess(args, 1, b"created pdf", b"exit warning")
+
+    monkeypatch.setattr(pdf_export.subprocess, "run", fake_run)
+    result = pdf_export.export_pdf(source, tmp_path, timeout_seconds=3)
+    assert result.pdf_path.is_file()
+    assert result.diagnostics.return_code == 1
+    assert result.diagnostics.output_size_bytes > 0
+
+
+def test_profile_cleanup_retries_permission_error_without_failing(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    real_rmtree = shutil.rmtree
+    calls = 0
+
+    def sometimes_locked(path, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise PermissionError("profile still in use")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(pdf_export.shutil, "rmtree", sometimes_locked)
+    assert pdf_export._remove_profile(profile) is True
+    assert calls == 2 and not profile.exists()
+
+
+def test_temporary_profile_cleanup_failure_does_not_fail_export(tmp_path, monkeypatch):
+    source = tmp_path / "valid.docx"
+    source.write_bytes(b"docx")
+    temporary_profile = tmp_path / "temporary-profile"
+    temporary_profile.mkdir()
+    monkeypatch.setattr(pdf_export, "find_soffice", lambda: "soffice.exe")
+    monkeypatch.setattr(pdf_export, "_create_profile", lambda **kwargs: (temporary_profile, True))
+    monkeypatch.setattr(pdf_export, "_remove_profile", lambda profile: False)
+
+    def fake_run(args, **kwargs):
+        (tmp_path / "valid.pdf").write_bytes(b"%PDF /Type /Page")
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(pdf_export.subprocess, "run", fake_run)
+    result = pdf_export.export_pdf(source, tmp_path, timeout_seconds=3)
+    assert result.pdf_path.is_file()
+    assert result.diagnostics.output_size_bytes > 0
+
+
+def test_persistent_profile_falls_back_only_when_creation_fails(tmp_path, monkeypatch):
+    storage = settings.storage_dir
+    storage.mkdir(parents=True)
+    (storage / ".lo-profile").write_text("not a directory", encoding="utf-8")
+    profile, is_temporary = pdf_export._create_profile()
+    assert is_temporary is True
+    assert profile.is_dir() and profile != storage / ".lo-profile"
+    assert pdf_export._remove_profile(profile) is True
+
+
+def test_profile_lock_serializes_concurrent_pdf_conversions(tmp_path, monkeypatch):
+    monkeypatch.setattr(pdf_export, "find_soffice", lambda: "soffice.exe")
+    active = 0
+    maximum_active = 0
+    counter_lock = threading.Lock()
+
+    def fake_run(args, **kwargs):
+        nonlocal active, maximum_active
+        with counter_lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        time.sleep(0.02)
+        source = Path(args[-1])
+        output_dir = Path(args[args.index("--outdir") + 1])
+        (output_dir / f"{source.stem}.pdf").write_bytes(b"%PDF /Type /Page")
+        with counter_lock:
+            active -= 1
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(pdf_export.subprocess, "run", fake_run)
+    sources = []
+    for index in range(2):
+        source = tmp_path / f"parallel-{index}.docx"
+        source.write_bytes(b"docx")
+        sources.append(source)
+
+    def convert(source):
+        return pdf_export.export_pdf(source, tmp_path / f"job-{source.stem}", timeout_seconds=3)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(convert, sources))
+    assert all(result.pdf_path.is_file() for result in results)
+    assert maximum_active == 1
+
+
+def test_pdf_diagnostic_cli_prints_conversion_details(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "report.docx"
+    source.write_bytes(b"docx")
+    monkeypatch.setattr(settings, "storage_dir", tmp_path / "diagnostic-storage")
+
+    def fake_export(input_path, job_folder):
+        assert Path(input_path).name == "input.docx"
+        output = Path(job_folder) / "input.pdf"
+        output.write_bytes(b"%PDF /Type /Page")
+        details = pdf_export.PdfExportDiagnostics(
+            return_code=0, timed_out=False, stdout_tail=["converted"], stderr_tail=[],
+            command_line="soffice --headless --convert-to pdf --outdir <output-folder> <input.docx>",
+            elapsed_seconds=1.25, output_exists=True, output_size_bytes=16,
+        )
+        return pdf_export.PdfExportResult(output, 1, details)
+
+    monkeypatch.setattr(pdf_export, "export_pdf", fake_export)
+    assert pdf_export.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "return_code: 0" in output
+    assert "stdout_tail:" in output and "converted" in output
+    assert "command_line:" in output and "elapsed_seconds: 1.25" in output
+    assert "output_exists: True" in output and "pdf_size_bytes:" in output
