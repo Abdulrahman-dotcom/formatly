@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 9, export and API
-- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that the full suite passes (`pytest -q`: 156 passed, 0 failed). The user also checked formatted sample B in Word: the cover has no page number, front matter is numbered i, ii, iii, Chapter One starts at 1, and there are no blank pages. Phase 9 is implemented and committed at `80866d8`; the user reports `pytest` produced 1 failure and 176 passes. The remaining failure is real LibreOffice PDF conversion on Windows; diagnostics, persistent profile reuse, and retry handling are in progress. Code review found one likely cause: the exporter treated a nonzero LibreOffice exit code as failure even if it produced a non-empty PDF. Runtime diagnostic output is still needed to confirm. Python is unavailable in this workspace, so local verification remains pending.
+- **Current phase:** Phase 9b, Docker render investigation
+- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that Phase 4's full suite passed (`pytest -q`: 156 passed, 0 failed) and visually checked sample B's section numbering in Word. Phase 9 (export and API) is finished and user-verified at commit `2c6e889`: `pytest -q` reported 184 passed, 0 failed. On Windows, a fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. With `outputs=both`, API processing took 18.84 seconds for the first sample B job and 5.86 seconds for the second; both returned DOCX and PDF, demonstrating persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`. Python is unavailable in this workspace; these test and runtime results were supplied and verified by the user.
 - **Last updated:** 2026-12-01
-- **Last commit:** Fix LibreOffice PDF conversion diagnostics (local verification pending)
+- **Last commit:** Record verified Phase 9 completion
 
 ## Phase checklist
 
@@ -19,7 +19,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - [ ] 6. Table of contents, list of figures, list of tables
 - [ ] 7. APA references (flag problems, never rewrite)
 - [ ] 8. Equations and code listings
-- [x] 9. Export and API (implemented; tests await local execution)
+- [x] 9. Export and API (finished; user verified 184 passed, 0 failed on 2026-12-01)
 - [ ] 10. Web interface (phone friendly)
 
 ## Done so far
@@ -42,6 +42,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 4 sample tests use `cm / 2.54 * 1440` for Word twips and tokenize `w:br`, `w:cr`, and `w:tab` as whitespace; detector comparisons account for sample D's newly styled Heading 1 paragraphs being classified as chapters. XML section-range checks cover sample D's title/cover, Abstract, and main-body paragraphs: `tests/test_sections.py`.
 - Phase 9 runs the existing detector and formatting engine, writes safe per-job Word outputs, optionally converts those outputs to PDF through a locked persistent LibreOffice profile, and returns report counts, warnings, and timing: `app/pipeline.py`, `app/export/docx_export.py`, and `app/export/pdf_export.py`.
 - PDF conversion diagnostics now include exit code, timeout status, stdout/stderr tails, a redacted command line, elapsed time, output presence/size, and attempt count. `python -m app.export.pdf_export <path-to-docx>` runs a real diagnostic conversion. Conversion failures retry with a fresh profile; normal conversions reuse `storage/.lo-profile`. The job cleaner scans only `storage/jobs/` and cannot remove the shared profile.
+- User verification on 2026-12-01: formatted sample B converted to a 172,462-byte, 15-page PDF in 27 seconds with a fresh profile. Two API jobs with `outputs=both` both returned DOCX and PDF; their processing times were 18.84 seconds and 5.86 seconds, respectively.
 - Phase 9 adds configurable settings, UUID job storage, retention cleanup and deletion, upload validation, concurrency limiting, health/templates/jobs/download endpoints, security headers, optional CORS, and conditional static frontend hosting: `app/config.py`, `app/jobs.py`, and `app/main.py`.
 - Phase 9 endpoints: `GET /api/health`, `GET /api/templates`, `POST /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/download/docx`, `GET /api/jobs/{id}/download/pdf`, and `DELETE /api/jobs/{id}`.
 - Phase 9 API documentation, environment examples, and run instructions are in `docs/API.md`, `.env.example`, and `README.md`. `storage/jobs/` is explicitly Git-ignored.
@@ -52,7 +53,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Phase 9 API and export implementation is complete. A Windows PDF conversion fix is in progress after the user reported 1 failure and 176 passes; the new diagnostics and persistent LibreOffice profile still need user-side execution. Python is unavailable in this environment, so only static review and `git diff --check` can be run here.
+- Phase 9 is finished and user-verified as recorded above. Phase 9b Docker render investigation is next; Python remains unavailable in this workspace.
 
 ## Next steps
 
