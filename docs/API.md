@@ -1,0 +1,124 @@
+# Formatly API
+
+The API is synchronous: uploads wait for a formatting slot and then return a completed job. The default upload limit is 25 MB, display names are limited to 120 characters, job retention is 24 hours, and at most two formatting jobs run at once. Configure these with `MAX_UPLOAD_MB`, `MAX_DISPLAY_NAME_LENGTH`, `JOB_RETENTION_HOURS`, and `MAX_CONCURRENT_JOBS`.
+
+Start the server with `uvicorn app.main:app --reload`. Examples below use PowerShell and `http://127.0.0.1:8000`.
+
+All errors use this shape:
+
+```json
+{"error":{"code":"unsupported_file","message":"Upload a valid .docx Word document."}}
+```
+
+## `GET /api/health`
+
+Returns service and PDF converter status.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/health
+```
+
+```json
+{"status":"ok","pdf_available":true,"version":"0.1.0"}
+```
+
+`pdf_available` is false when LibreOffice cannot be found. DOCX exports remain available.
+
+## `GET /api/templates`
+
+Returns the validated template list.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/templates
+```
+
+```json
+[{"id":"general-academic","name":"General Academic","description":"A general academic project write-up format."}]
+```
+
+## `POST /api/jobs`
+
+Send multipart form data with a `.docx` file, optional `template_id` (default `general-academic`), and `outputs` (default `both`). Choose `docx`, `pdf`, or `both`. `outputs` may be comma-separated or sent more than once.
+
+```powershell
+$job = curl.exe -sS -F "file=@samples/messy/sample-b-fake-headings-bold-only.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" -F "template_id=general-academic" -F "outputs=both" http://127.0.0.1:8000/api/jobs | ConvertFrom-Json
+$job
+```
+
+Success returns HTTP 201:
+
+```json
+{
+  "id":"0123456789abcdef0123456789abcdef",
+  "job_id":"0123456789abcdef0123456789abcdef",
+  "original_name":"sample-b-fake-headings-bold-only.docx",
+  "template_id":"general-academic",
+  "outputs":["docx","pdf"],
+  "status":"done",
+  "report":{
+    "title":"Example project title",
+    "chapters":["CHAPTER ONE: INTRODUCTION"],
+    "chapter_count":1,
+    "heading_counts":{"level_1":1,"level_2":2,"level_3":0},
+    "front_matter":["Abstract"],
+    "back_matter":["References"],
+    "cover_page_lines":["Example project title"],
+    "captions":[],
+    "needs_review":[],
+    "formatting_counts":{"headings_level_1":1,"headings_level_2":2,"headings_level_3":0,"body_paragraphs":10,"captions":0,"table_cells":0,"merged_chapter_titles":0,"empty_paragraphs":0,"redundant_page_breaks_removed":0,"sections_created":2,"section_numbering":[false,true]},
+    "warnings":[],
+    "sections_created":2,
+    "pdf_page_count":12,
+    "timing_seconds":2.31
+  },
+  "downloads":{"docx":"/api/jobs/0123456789abcdef0123456789abcdef/download/docx","pdf":"/api/jobs/0123456789abcdef0123456789abcdef/download/pdf"}
+}
+```
+
+The report values above are an example; actual counts depend on the document. If PDF conversion fails, the completed job still includes a DOCX download and a warning. The job's `outputs` records the requested formats, and `downloads` lists the files that were produced.
+
+Common validation statuses: missing file 422 (`missing_file`); unsupported extension, content type, or non-DOCX ZIP 415 (`unsupported_file`); empty upload 400 (`empty_file`); size limit exceeded 413 (`file_too_large`); unknown template 404 (`unknown_template`); unsupported outputs 422 (`unknown_outputs`); damaged DOCX 422 (`invalid_docx`).
+
+To download files from PowerShell:
+
+```powershell
+Invoke-WebRequest "http://127.0.0.1:8000$($job.downloads.docx)" -OutFile .\formatted.docx
+if ($job.downloads.pdf) {
+  Invoke-WebRequest "http://127.0.0.1:8000$($job.downloads.pdf)" -OutFile .\formatted.pdf
+}
+```
+
+## `GET /api/jobs/{id}`
+
+Returns the same job JSON as the successful upload response. Expired, deleted, or unknown jobs return 404.
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/api/jobs/$($job.id)"
+```
+
+Success is HTTP 200 with the same JSON shape shown for `POST /api/jobs`, including the `id`, report, and available download links.
+
+## `GET /api/jobs/{id}/download/docx` and `/download/pdf`
+
+Streams a produced file with an appropriate media type and a sanitized `<original-name>-formatted` download name. Missing or expired outputs return 404.
+
+```powershell
+Invoke-WebRequest "http://127.0.0.1:8000/api/jobs/$($job.id)/download/docx" -OutFile .\formatted.docx
+Invoke-WebRequest "http://127.0.0.1:8000/api/jobs/$($job.id)/download/pdf" -OutFile .\formatted.pdf
+```
+
+Success is HTTP 200. DOCX responses use `application/vnd.openxmlformats-officedocument.wordprocessingml.document`; PDF responses use `application/pdf`. The response includes a `Content-Disposition: attachment` filename such as `sample-b-formatted.docx`.
+
+## `DELETE /api/jobs/{id}`
+
+Deletes the original upload, outputs, and job report. Success is HTTP 204; an unknown or already deleted job returns 404.
+
+```powershell
+Invoke-WebRequest "http://127.0.0.1:8000/api/jobs/$($job.id)" -Method Delete
+```
+
+Success returns HTTP 204 with an empty body.
+
+## CORS and cleanup
+
+Same-origin access is the default. Set `ALLOWED_ORIGINS` to a comma-separated list of browser origins to allow cross-origin requests. Expired jobs are removed on startup and then at the interval in `CLEANUP_INTERVAL_HOURS` (one hour by default).

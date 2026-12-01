@@ -10,6 +10,7 @@ __pycache__/
 # User files and generated output (never commit)
 storage/uploads/*
 storage/outputs/*
+storage/jobs/
 !storage/uploads/.gitkeep
 !storage/outputs/.gitkeep
 samples/

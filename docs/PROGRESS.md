@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 9, export and API
-- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that the full suite passes (`pytest -q`: 156 passed, 0 failed). The user also checked formatted sample B in Word: the cover has no page number, front matter is numbered i, ii, iii, Chapter One starts at 1, and there are no blank pages. The implementation is at commit `06b063d` (`Add sample D section range regression`); commit `7016636` only added documentation files (`docs/prompts/phase-9-export-and-api.md` and `docs/prompts/design-brief.md`).
+- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that the full suite passes (`pytest -q`: 156 passed, 0 failed). The user also checked formatted sample B in Word: the cover has no page number, front matter is numbered i, ii, iii, Chapter One starts at 1, and there are no blank pages. The implementation is at commit `06b063d` (`Add sample D section range regression`); commit `7016636` only added documentation files (`docs/prompts/phase-9-export-and-api.md` and `docs/prompts/design-brief.md`). Phase 9 export and API implementation is complete; new tests still need a local run because Python is unavailable in this workspace.
 - **Last updated:** 2026-12-01
-- **Last commit:** Phase 4 completion verified; Phase 9 starting
+- **Last commit:** Implement Phase 9 export and API
 
 ## Phase checklist
 
@@ -19,7 +19,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - [ ] 6. Table of contents, list of figures, list of tables
 - [ ] 7. APA references (flag problems, never rewrite)
 - [ ] 8. Equations and code listings
-- [ ] 9. Export (Word, PDF, or both)
+- [x] 9. Export and API (implemented; tests await local execution)
 - [ ] 10. Web interface (phone friendly)
 
 ## Done so far
@@ -40,18 +40,24 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 4 replaces source section breaks with detector-driven cover, front matter, and main body sections, applies page-number formats and starts from template values, creates independent footer parts, preserves existing header content, and reports section counts/numbering: `app/formatting/sections.py`, `app/formatting/engine.py`.
 - Phase 4 XML tests cover samples A–D, page fields, section geometry, section boundaries, footer independence, text/detector-count preservation, idempotence, missing section anchors, existing sections/footers, cover numbering, and top/bottom positions: `tests/test_sections.py`.
 - Phase 4 sample tests use `cm / 2.54 * 1440` for Word twips and tokenize `w:br`, `w:cr`, and `w:tab` as whitespace; detector comparisons account for sample D's newly styled Heading 1 paragraphs being classified as chapters. XML section-range checks cover sample D's title/cover, Abstract, and main-body paragraphs: `tests/test_sections.py`.
+- Phase 9 runs the existing detector and formatting engine, writes safe per-job Word outputs, optionally converts those outputs to PDF through isolated headless LibreOffice profiles, and returns report counts, warnings, and timing: `app/pipeline.py`, `app/export/docx_export.py`, and `app/export/pdf_export.py`.
+- Phase 9 adds configurable settings, UUID job storage, retention cleanup and deletion, upload validation, concurrency limiting, health/templates/jobs/download endpoints, security headers, optional CORS, and conditional static frontend hosting: `app/config.py`, `app/jobs.py`, and `app/main.py`.
+- Phase 9 endpoints: `GET /api/health`, `GET /api/templates`, `POST /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/download/docx`, `GET /api/jobs/{id}/download/pdf`, and `DELETE /api/jobs/{id}`.
+- Phase 9 API documentation, environment examples, and run instructions are in `docs/API.md`, `.env.example`, and `README.md`. `storage/jobs/` is explicitly Git-ignored.
+- Phase 9 export, pipeline, and API tests cover sample reports, DOCX text preservation, fake PDF conversion and errors, validation, retention, deletion, safe filenames, and parallel uploads: `tests/test_export.py`, `tests/test_pipeline.py`, and `tests/test_api.py`.
+- Deliberately not included in Phase 9: generated front matter pages (Phase 5), contents/lists (Phase 6), APA reference handling (Phase 7), equations and code formatting (Phase 8), and the web interface (Phase 10). The frontend files remain empty.
 - The template loader accepts lower- and upper-letter page-number formats in addition to roman and decimal formats.
 - Deliberately not included in Phase 4: generated cover/title/certification pages, tables of contents or figure/table lists, reference formatting, equations/code, export, and web interface.
 
 ## In progress
 
-- Phase 9 implementation is in progress. Python is unavailable in this environment, so implementation tests cannot be executed here; the user reports Phase 4 and the full suite are verified green as recorded above.
+- Phase 9 implementation is complete. Python is unavailable in this environment, so the new tests and full regression suite were not executed here; static review and `git diff --check` were completed. Phase 4 and the earlier full suite were verified green by the user as recorded above.
 
 ## Next steps
 
-- Phase 9 task 1: implement safe DOCX/PDF exporters and configurable settings, including LibreOffice conversion.
-- Phase 9 task 2: implement the pipeline, temporary job storage, retention cleanup, and reporting.
-- Phase 9 task 3: implement the FastAPI endpoints, document them, and add export, pipeline, and API tests.
+- Phase 5 task 1: generate cover, title, and certification pages from supplied details while preserving existing wording.
+- Phase 6 task 2: add a table of contents, list of figures, and list of tables to the pipeline.
+- Phase 7 task 3: apply APA reference layout and flag issues without rewriting references.
 
 ## Decisions made
 
@@ -81,7 +87,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Word rendering of sample B section boundaries and page fields was inspected by the user on 2026-12-01: no cover number, front matter i–iii, Chapter One starts at 1, and no blank pages.
 - The template loader previously rejected `lower-letter` and `upper-letter` page-number formats even though Phase 4 requires Word lowerLetter/upperLetter formats; those enum values are now accepted.
 - The general academic template's defaults remain unverified against real school format guides.
-- Sample answer-key regressions cover all four detector results; full detector reports and actual formatted sample outputs still need local execution.
+- Detector regressions cover all four samples. The user visually inspected formatted sample B; Word rendering for the other samples has not been inspected.
 - Headings detected by Phase 1 are counted separately from front/back matter, although front/back section labels are assigned Heading 1 styles during Phase 3.
 
 ## How to run
@@ -90,3 +96,4 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Run tests: `.venv\Scripts\python.exe -m pytest -q`
 - Format a copy: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic`
 - Run the app: `uvicorn app.main:app --reload`
+- Try the API in PowerShell: `$job = curl.exe -sS -F "file=@samples/messy/sample-b-fake-headings-bold-only.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" -F "template_id=general-academic" -F "outputs=both" http://127.0.0.1:8000/api/jobs | ConvertFrom-Json`; download with `Invoke-WebRequest "http://127.0.0.1:8000$($job.downloads.docx)" -OutFile .\formatted.docx` (and use `$job.downloads.pdf` when returned).

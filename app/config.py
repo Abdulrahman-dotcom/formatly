@@ -1,0 +1,49 @@
+"""Environment-backed application settings."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:  # pragma: no cover - dotenv is a declared dependency
+    pass
+
+
+def _int(name: str, default: int, minimum: int = 0) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
+
+
+def _float(name: str, default: float, minimum: float = 0.0) -> float:
+    try:
+        return max(minimum, float(os.getenv(name, str(default))))
+    except ValueError:
+        return default
+
+
+@dataclass
+class Settings:
+    storage_dir: Path = field(default_factory=lambda: Path(os.getenv(
+        "STORAGE_DIR", Path(__file__).resolve().parents[1] / "storage")))
+    max_upload_mb: int = field(default_factory=lambda: _int("MAX_UPLOAD_MB", 25, 1))
+    max_display_name_length: int = field(default_factory=lambda: _int("MAX_DISPLAY_NAME_LENGTH", 120, 16))
+    max_concurrent_jobs: int = field(default_factory=lambda: _int("MAX_CONCURRENT_JOBS", 2, 1))
+    job_retention_hours: float = field(default_factory=lambda: _float("JOB_RETENTION_HOURS", 24, 0))
+    cleanup_interval_hours: float = field(default_factory=lambda: _float("CLEANUP_INTERVAL_HOURS", 1, 0.01))
+    pdf_export_timeout_seconds: int = field(default_factory=lambda: _int("PDF_EXPORT_TIMEOUT_SECONDS", 120, 1))
+    soffice_path: str | None = field(default_factory=lambda: os.getenv("SOFFICE_PATH") or None)
+    allowed_origins: list[str] = field(default_factory=lambda: [x.strip() for x in
+        os.getenv("ALLOWED_ORIGINS", "").split(",") if x.strip()])
+    version: str = field(default_factory=lambda: os.getenv("FORMATLY_VERSION", "0.1.0"))
+
+    @property
+    def jobs_dir(self) -> Path:
+        return Path(self.storage_dir) / "jobs"
+
+
+settings = Settings()
