@@ -138,6 +138,52 @@ def test_builtin_styles_take_all_style_settings_from_template(tmp_path):
     assert result.styles["Caption"].font.size.pt == template.captions.font_size_pt
 
 
+def test_sample_b_chapters_start_on_pages_without_changing_source_or_text(tmp_path):
+    source = ROOT / "samples" / "messy" / "sample-b-fake-headings-bold-only.docx"
+    if not source.is_file():
+        pytest.skip("Optional sample file is missing: sample-b-fake-headings-bold-only.docx")
+    original_hash = _sha(source)
+    original_text = " ".join(" ".join(_body_text(Document(source))).split())
+    structure = detect_structure(source)
+    assert structure.chapters
+    output = tmp_path / "sample-b-chapter-breaks.docx"
+    template = load_template("general-academic")
+
+    format_document(source, "general-academic", output)
+
+    formatted = Document(output)
+    assert _sha(source) == original_hash
+    assert " ".join(" ".join(_body_text(formatted)).split()) == original_text
+    normalized_chapter_texts = [
+        "".join(character for character in chapter.text.casefold() if character.isalnum())
+        for chapter in structure.chapters
+    ]
+    chapter_paragraphs = []
+    for chapter_text in normalized_chapter_texts:
+        matches = [paragraph for paragraph in formatted.paragraphs
+                   if paragraph.style.name == "Heading 1"
+                   and chapter_text in "".join(
+                       character for character in paragraph.text.casefold() if character.isalnum()
+                   )]
+        assert len(matches) == 1
+        chapter_paragraphs.append(matches[0])
+
+    assert template.headings.level_1.page_break_before is True
+    first_chapter = chapter_paragraphs[0]
+    # The first chapter is already started by the main-body nextPage section.
+    assert first_chapter.paragraph_format.page_break_before is False
+    carrier = first_chapter._p.getprevious()
+    assert carrier is not None and carrier.tag == qn("w:p")
+    ppr = carrier.find(qn("w:pPr"))
+    section_properties = ppr.find(qn("w:sectPr")) if ppr is not None else None
+    section_type = section_properties.find(qn("w:type")) if section_properties is not None else None
+    assert section_type is not None
+    assert section_type.get(qn("w:val")) == "nextPage"
+
+    for paragraph in chapter_paragraphs[1:]:
+        assert paragraph.paragraph_format.page_break_before is template.headings.level_1.page_break_before
+
+
 def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     source = tmp_path / "body.docx"
     doc = Document()

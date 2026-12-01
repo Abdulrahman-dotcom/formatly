@@ -7,7 +7,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - **Current phase:** Phase 5, front matter
 - **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that Phase 4's full suite passed (`pytest -q`: 156 passed, 0 failed) and visually checked sample B's section numbering in Word. Phase 9 (export and API) is finished and user-verified at commit `2c6e889`: `pytest -q` reported 184 passed, 0 failed. On Windows, a fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. With `outputs=both`, API processing took 18.84 seconds for the first sample B job and 5.86 seconds for the second; both returned DOCX and PDF, demonstrating persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local test/deployment verification remains for the user. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`. The Phase 9 and Phase 4 test/runtime results above were supplied and verified by the user.
 - **Last updated:** 2026-12-01
-- **Last commit:** Complete Phase 9b Docker Render packaging
+- **Last commit:** Apply template page breaks to chapter paragraphs
 
 ## Phase checklist
 
@@ -33,6 +33,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Template fields, units, allowed values, constraints, and verification note: `docs/template-spec.md`.
 - Template loading tests for defaults, listing, invalid inputs, round-trip validation, and CLI behavior: `tests/test_template_loader.py`.
 - Template-driven page geometry and Normal, Heading 1–3, and Caption styles with East Asian font settings: `app/formatting/styles.py`.
+- Chapter headings now receive `headings.level_1.page_break_before` directly from template data after source paragraph formatting is cleared. The first main-body chapter keeps a direct false value because its `nextPage` section break already starts it on a fresh page. A sample B regression checks chapter page starts, that boundary behavior, unchanged output text, and an unchanged source hash: `app/formatting/engine.py`, `tests/test_formatting.py`.
 - Copy-based formatting API and CLI: `app/formatting/engine.py`. It detects structure, restyles headings/body/captions/tables, preserves originals and text, reports warnings, and supports safe split-chapter merging.
 - Table cell spacing/indent values are template data under `tables` in the schema and general academic JSON.
 - Formatting tests cover all four samples (skipping each missing file), source hash preservation, text checks, styles, section geometry, table settings, emphasis preservation, image retention, errors, CLI output, and idempotence: `tests/test_formatting.py`.
@@ -59,6 +60,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
+- Chapter page-break fix is implemented and statically reviewed. Python remains unavailable in this workspace, so the added sample B regression and full pytest suite have not been run here.
 - Phase 9b implementation is complete and statically reviewed. Python and Docker remain unavailable in this workspace, so run the verification commands below before deployment.
 
 ## Next steps

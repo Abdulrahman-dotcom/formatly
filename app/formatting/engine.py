@@ -466,6 +466,13 @@ def format_document(input_path: str | Path, template_id: str,
         if heading is not None:
             _set_style(paragraph, f"Heading {heading.level}")
             _clear_paragraph_format(paragraph)
+            if heading.level == 1:
+                # Store the template's chapter break on each chapter paragraph.
+                # Word can then honor it even when the source paragraph carried
+                # direct formatting that would otherwise mask the style value.
+                paragraph.paragraph_format.page_break_before = (
+                    template.headings.level_1.page_break_before
+                )
             run_cleanup.append((paragraph, True))
             continue
         if pos in front_back:
