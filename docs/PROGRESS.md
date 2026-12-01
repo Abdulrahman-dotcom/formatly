@@ -4,17 +4,17 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 4, sections and page numbering (test assertion corrections)
-- **Status:** Phase 4 implementation is complete. The user reported 6 failures and 149 passes after commit `610f2d8`; review found the reported failures were caused by three incorrect test assumptions. The tests now use centimetres-to-twips conversion, treat Word breaks/tabs as whitespace for exact token comparison, and account for real Heading 1 styles counting as chapters in sample D. An XML section-range regression checks sample D's cover, Abstract, and main-body regions, including chapter count equalling level 1 count. Python is unavailable here, so the updated tests and full suite still need a local run. Phase 5 has not started.
+- **Current phase:** Phase 9, export and API
+- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that the full suite passes (`pytest -q`: 156 passed, 0 failed). The user also checked formatted sample B in Word: the cover has no page number, front matter is numbered i, ii, iii, Chapter One starts at 1, and there are no blank pages. The implementation is at commit `06b063d` (`Add sample D section range regression`); commit `7016636` only added documentation files (`docs/prompts/phase-9-export-and-api.md` and `docs/prompts/design-brief.md`).
 - **Last updated:** 2026-12-01
-- **Last commit:** Add sample D section range regression
+- **Last commit:** Phase 4 completion verified; Phase 9 starting
 
 ## Phase checklist
 
 - [x] 1. Heading detection
 - [x] 2. Template loading (general academic template)
 - [x] 3. Styles (margins, spacing, fonts, headings)
-- [x] 4. Sections and page numbering (implementation complete; local test run pending)
+- [x] 4. Sections and page numbering (user verified complete; full suite 156 passed, 0 failed on 2026-12-01)
 - [ ] 5. Front matter pages
 - [ ] 6. Table of contents, list of figures, list of tables
 - [ ] 7. APA references (flag problems, never rewrite)
@@ -45,13 +45,13 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Python is unavailable in this environment; Phase 4 tests and the full test suite have not been run. Static review and `git diff --check` are the available checks.
+- Phase 9 implementation is in progress. Python is unavailable in this environment, so implementation tests cannot be executed here; the user reports Phase 4 and the full suite are verified green as recorded above.
 
 ## Next steps
 
-- Phase 5 task 1: create the cover page from supplied title/name/department/date details.
-- Phase 5 task 2: create the title page and certification page from supplied details, preserving all existing document wording.
-- Phase 5 task 3: add the remaining front matter pages (approval, dedication, acknowledgements, and abstract handling) from template order and user-provided details.
+- Phase 9 task 1: implement safe DOCX/PDF exporters and configurable settings, including LibreOffice conversion.
+- Phase 9 task 2: implement the pipeline, temporary job storage, retention cleanup, and reporting.
+- Phase 9 task 3: implement the FastAPI endpoints, document them, and add export, pipeline, and API tests.
 
 ## Decisions made
 
@@ -77,8 +77,8 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Known issues
 
-- The updated Phase 4 tests and full regression suite have not been executed here because Python is unavailable; run the full suite locally.
-- Word rendering of section boundaries and page fields has not been inspected in this environment; review the formatted samples in Word locally.
+- Phase 4 tests and the full regression suite were verified by the user on 2026-12-01: `pytest -q` reported 156 passed, 0 failed.
+- Word rendering of sample B section boundaries and page fields was inspected by the user on 2026-12-01: no cover number, front matter i–iii, Chapter One starts at 1, and no blank pages.
 - The template loader previously rejected `lower-letter` and `upper-letter` page-number formats even though Phase 4 requires Word lowerLetter/upperLetter formats; those enum values are now accepted.
 - The general academic template's defaults remain unverified against real school format guides.
 - Sample answer-key regressions cover all four detector results; full detector reports and actual formatted sample outputs still need local execution.
