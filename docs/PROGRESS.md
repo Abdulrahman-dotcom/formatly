@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 9b, Docker render investigation
-- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that Phase 4's full suite passed (`pytest -q`: 156 passed, 0 failed) and visually checked sample B's section numbering in Word. Phase 9 (export and API) is finished and user-verified at commit `2c6e889`: `pytest -q` reported 184 passed, 0 failed. On Windows, a fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. With `outputs=both`, API processing took 18.84 seconds for the first sample B job and 5.86 seconds for the second; both returned DOCX and PDF, demonstrating persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`. Python is unavailable in this workspace; these test and runtime results were supplied and verified by the user.
+- **Current phase:** Phase 5, front matter
+- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that Phase 4's full suite passed (`pytest -q`: 156 passed, 0 failed) and visually checked sample B's section numbering in Word. Phase 9 (export and API) is finished and user-verified at commit `2c6e889`: `pytest -q` reported 184 passed, 0 failed. On Windows, a fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. With `outputs=both`, API processing took 18.84 seconds for the first sample B job and 5.86 seconds for the second; both returned DOCX and PDF, demonstrating persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local test/deployment verification remains for the user. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`. The Phase 9 and Phase 4 test/runtime results above were supplied and verified by the user.
 - **Last updated:** 2026-12-01
-- **Last commit:** Record verified Phase 9 completion
+- **Last commit:** Complete Phase 9b Docker Render packaging
 
 ## Phase checklist
 
@@ -20,6 +20,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - [ ] 7. APA references (flag problems, never rewrite)
 - [ ] 8. Equations and code listings
 - [x] 9. Export and API (finished; user verified 184 passed, 0 failed on 2026-12-01)
+- [x] 9b. Docker packaging and free Render deployment (implementation complete; static review only)
 - [ ] 10. Web interface (phone friendly)
 
 ## Done so far
@@ -46,6 +47,11 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 9 adds configurable settings, UUID job storage, retention cleanup and deletion, upload validation, concurrency limiting, health/templates/jobs/download endpoints, security headers, optional CORS, and conditional static frontend hosting: `app/config.py`, `app/jobs.py`, and `app/main.py`.
 - Phase 9 endpoints: `GET /api/health`, `GET /api/templates`, `POST /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/download/docx`, `GET /api/jobs/{id}/download/pdf`, and `DELETE /api/jobs/{id}`.
 - Phase 9 API documentation, environment examples, and run instructions are in `docs/API.md`, `.env.example`, and `README.md`. `storage/jobs/` is explicitly Git-ignored.
+- Phase 9b adds a non-root Python 3.12 slim Docker image with LibreOffice Writer/Core and Liberation/DejaVu fonts, small build context exclusions, a one-instance Frankfurt Render Blueprint, configurable CORS, fast memory-aware health reporting, startup job cleanup, out-of-memory PDF messaging, and a live API smoke script: `Dockerfile`, `.dockerignore`, `render.yaml`, `app/config.py`, `app/main.py`, `app/jobs.py`, `app/export/pdf_export.py`, and `scripts/smoke_test.py`.
+- Phase 9b deployment steps and free-plan behavior are documented in `docs/DEPLOY.md`; `README.md` links to them. Tests for settings, CORS, health, OOM handling, startup cleanup, Blueprint YAML, and Dockerfile structure are in `tests/test_deploy_config.py`. PyYAML was added to `requirements.txt` because it was not present in the existing dependency list and the Blueprint test parses YAML.
+- Render's free-plan deployment uses Frankfurt, the nearest of its currently listed regions to West Africa. Debian packages used are `libreoffice-writer` and `libreoffice-core` (with `--no-install-recommends`), plus `fonts-liberation` and `fonts-dejavu-core`.
+- Deliberately not included in Phase 9b: deploying or creating the Render service, hosting the front end, adding persistent storage, and building UI features. The front end remains a separate later phase; free-plan job files are temporary.
+- Phase 9b has not been run locally: this workspace cannot run Python or Docker. The user should run the full test suite and optional Docker checks listed below.
 - Phase 9 export, pipeline, and API tests cover sample reports, DOCX text preservation, fake PDF conversion and errors, validation, retention, deletion, safe filenames, and parallel uploads: `tests/test_export.py`, `tests/test_pipeline.py`, and `tests/test_api.py`.
 - Deliberately not included in Phase 9: generated front matter pages (Phase 5), contents/lists (Phase 6), APA reference handling (Phase 7), equations and code formatting (Phase 8), and the web interface (Phase 10). The frontend files remain empty.
 - The template loader accepts lower- and upper-letter page-number formats in addition to roman and decimal formats.
@@ -53,7 +59,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Phase 9 is finished and user-verified as recorded above. Phase 9b Docker render investigation is next; Python remains unavailable in this workspace.
+- Phase 9b implementation is complete and statically reviewed. Python and Docker remain unavailable in this workspace, so run the verification commands below before deployment.
 
 ## Next steps
 
@@ -82,6 +88,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Phase 3b removes an explicit trailing page break only when the next nonempty top-level paragraph is a Heading 1 whose template style has `page_break_before`; blank paragraph gaps may intervene. It never traverses table cells and never relies on `w:lastRenderedPageBreak`.
 - Phase 4 replaces existing section-break properties and footers while retaining header references/content. It places each new `nextPage` section break in the paragraph before the boundary, removes a manual page break from that carrier, and sets a direct `page_break_before=False` on the first Heading 1 in the new section so the section break does not stack with the Heading 1 style.
 - If no main body heading is detected, Phase 4 keeps one section and uses a conditional PAGE field to hide page 1 when cover lines exist; it leaves `w:titlePg` false.
+- Render settings use `JOB_RETENTION_HOURS`, matching the existing configuration. An empty `ALLOWED_ORIGINS` leaves same-origin requests available; `*` is accepted only as the entire explicitly set value.
 
 ## Known issues
 
@@ -98,4 +105,6 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Run tests: `.venv\Scripts\python.exe -m pytest -q`
 - Format a copy: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic`
 - Run the app: `uvicorn app.main:app --reload`
+- Check a deployed API from PowerShell: `.venv\Scripts\python.exe scripts\smoke_test.py https://your-service-name.onrender.com "samples\messy\sample-b-fake-headings-bold-only.docx" --outputs both`
+- Optional local container check: `docker build -t formatly .` then `docker run --rm -p 8000:8000 formatly`
 - Try the API in PowerShell: `$job = curl.exe -sS -F "file=@samples/messy/sample-b-fake-headings-bold-only.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" -F "template_id=general-academic" -F "outputs=both" http://127.0.0.1:8000/api/jobs | ConvertFrom-Json`; download with `Invoke-WebRequest "http://127.0.0.1:8000$($job.downloads.docx)" -OutFile .\formatted.docx` (and use `$job.downloads.pdf` when returned).

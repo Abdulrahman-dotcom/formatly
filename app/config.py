@@ -26,10 +26,19 @@ def _float(name: str, default: float, minimum: float = 0.0) -> float:
         return default
 
 
+def _origins() -> list[str]:
+    value = os.getenv("ALLOWED_ORIGINS", "").strip()
+    if value == "*":
+        return ["*"]
+    return [origin.strip() for origin in value.split(",")
+            if origin.strip() and origin.strip() != "*"]
+
+
 @dataclass
 class Settings:
     storage_dir: Path = field(default_factory=lambda: Path(os.getenv(
         "STORAGE_DIR", Path(__file__).resolve().parents[1] / "storage")))
+    port: int = field(default_factory=lambda: _int("PORT", 8000, 1))
     max_upload_mb: int = field(default_factory=lambda: _int("MAX_UPLOAD_MB", 25, 1))
     max_display_name_length: int = field(default_factory=lambda: _int("MAX_DISPLAY_NAME_LENGTH", 120, 16))
     max_concurrent_jobs: int = field(default_factory=lambda: _int("MAX_CONCURRENT_JOBS", 2, 1))
@@ -40,8 +49,7 @@ class Settings:
     lo_profile_cleanup_retries: int = field(default_factory=lambda: _int("LO_PROFILE_CLEANUP_RETRIES", 3, 1))
     lo_profile_cleanup_delay_seconds: float = field(default_factory=lambda: _float("LO_PROFILE_CLEANUP_DELAY_SECONDS", 0.25, 0))
     soffice_path: str | None = field(default_factory=lambda: os.getenv("SOFFICE_PATH") or None)
-    allowed_origins: list[str] = field(default_factory=lambda: [x.strip() for x in
-        os.getenv("ALLOWED_ORIGINS", "").split(",") if x.strip()])
+    allowed_origins: list[str] = field(default_factory=lambda: _origins())
     version: str = field(default_factory=lambda: os.getenv("FORMATLY_VERSION", "0.1.0"))
 
     @property

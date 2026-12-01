@@ -15,6 +15,7 @@ storage/.lo-profile/
 !storage/uploads/.gitkeep
 !storage/outputs/.gitkeep
 samples/
+smoke-output/
 
 # Editor and OS
 .DS_Store

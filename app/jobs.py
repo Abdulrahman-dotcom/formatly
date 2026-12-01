@@ -82,6 +82,24 @@ def cleanup_expired_jobs(*, now: float | None = None) -> int:
     return removed
 
 
+def cleanup_all_jobs() -> int:
+    """Remove every stored job at startup without touching sibling storage data."""
+    root = _root()
+    removed = 0
+    for entry in root.iterdir():
+        try:
+            if entry.is_symlink():
+                entry.unlink()
+            elif entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            removed += 1
+        except FileNotFoundError:
+            continue
+    return removed
+
+
 def expire_if_needed(job_id: str) -> bool:
     folder = job_folder(job_id)
     if folder is None:

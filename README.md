@@ -4,6 +4,8 @@ Formatly formats an uploaded Word project write-up with a selected template and 
 
 See [docs/PRD.md](docs/PRD.md), [AGENTS.md](AGENTS.md), and [docs/PROGRESS.md](docs/PROGRESS.md) for product requirements, project rules, and build status. The current API is documented in [docs/API.md](docs/API.md).
 
+For the free Render Docker deployment, see the beginner [deployment guide](docs/DEPLOY.md). The repository includes `Dockerfile`, `.dockerignore`, and `render.yaml`; the browser front end is hosted separately and connects through `ALLOWED_ORIGINS`.
+
 ## Install
 
 Use Python 3.11 or newer. LibreOffice is required only for PDF output; DOCX output works without it.
@@ -30,6 +32,8 @@ uvicorn app.main:app --reload
 ```
 
 The API is available at `http://127.0.0.1:8000/api`. The static `frontend/` folder is served at `/` when it contains a non-empty `index.html`.
+
+To check a deployed API, install the project requirements and run `.venv\Scripts\python.exe scripts\smoke_test.py https://your-service-name.onrender.com "samples\messy\sample-b-fake-headings-bold-only.docx" --outputs both`.
 
 ## Verify
 

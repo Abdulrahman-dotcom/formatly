@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: formatly-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MAX_CONCURRENT_JOBS
+        value: "1"
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      - key: JOB_RETENTION_HOURS
+        value: "24"
+      - key: SOFFICE_PATH
+        value: /usr/bin/soffice

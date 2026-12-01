@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import logging
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 import tempfile
@@ -20,13 +22,29 @@ from app.analysis.reader import read_document
 from app.config import settings
 from app.export.docx_export import safe_display_name
 from app.export.pdf_export import find_soffice
-from app.jobs import (cleanup_expired_jobs, create_job, delete_job, display_filename,
+from app.jobs import (cleanup_all_jobs, cleanup_expired_jobs, create_job, delete_job, display_filename,
                       job_folder, public_result, write_result)
 from app.pipeline import PipelineError, normalize_outputs, run_job
 from app.template_loader import TemplateLoadError, list_templates, load_template
 
 logger = logging.getLogger("formatly.api")
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+STARTED_AT = datetime.now(timezone.utc).isoformat()
+STARTED_MONOTONIC = time.monotonic()
+
+
+def _memory_snapshot() -> dict[str, float | None]:
+    """Return Linux resident and peak resident memory, or None off Linux."""
+    snapshot: dict[str, float | None] = {"memory_mb": None, "memory_hwm_mb": None}
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="ascii").splitlines():
+            if line.startswith(("VmRSS:", "VmHWM:")):
+                key, raw, *_ = line.split()
+                field = "memory_mb" if key == "VmRSS:" else "memory_hwm_mb"
+                snapshot[field] = round(int(raw) / 1024, 1)
+    except (OSError, ValueError, IndexError):
+        return {"memory_mb": None, "memory_hwm_mb": None}
+    return snapshot
 
 
 def _error(code: str, message: str, status: int) -> JSONResponse:
@@ -45,7 +63,8 @@ async def _cleanup_loop():
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    await run_in_threadpool(cleanup_expired_jobs)
+    await run_in_threadpool(cleanup_all_jobs)
+    application.state.pdf_available = find_soffice() is not None
     application.state.job_semaphore = asyncio.Semaphore(settings.max_concurrent_jobs)
     task = asyncio.create_task(_cleanup_loop())
     try:
@@ -57,10 +76,19 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(title="Formatly API", version=settings.version, lifespan=lifespan)
-if settings.allowed_origins:
-    app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
-                       allow_credentials=False, allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-                       allow_headers=["Content-Type"])
+
+
+def configure_cors(application: FastAPI, origins: list[str] | None = None) -> None:
+    allowed = settings.allowed_origins if origins is None else origins
+    if allowed:
+        application.add_middleware(CORSMiddleware, allow_origins=allowed,
+                                   allow_credentials=False,
+                                   allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+                                   allow_headers=["Content-Type"],
+                                   expose_headers=["Content-Disposition"])
+
+
+configure_cors(app)
 
 
 @app.middleware("http")
@@ -96,7 +124,10 @@ async def unexpected_error(request, exc):
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "pdf_available": find_soffice() is not None, "version": settings.version}
+    memory = _memory_snapshot()
+    return {"status": "ok", "pdf_available": getattr(app.state, "pdf_available", False),
+            "version": settings.version, "uptime_seconds": round(time.monotonic() - STARTED_MONOTONIC, 1),
+            "started_at": STARTED_AT, **memory}
 
 
 @app.get("/api/templates")
@@ -242,3 +273,7 @@ async def delete_job_endpoint(job_id: str):
 frontend_index = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
 if frontend_index.is_file() and frontend_index.stat().st_size > 0:
     app.mount("/", StaticFiles(directory=frontend_index.parent, html=True), name="frontend")
+else:
+    @app.get("/")
+    async def root():
+        return {"name": "Formatly API", "docs": "/docs"}

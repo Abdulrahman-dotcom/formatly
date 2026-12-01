@@ -76,9 +76,13 @@ class PdfExportError(RuntimeError):
 
 
 def find_soffice() -> str | None:
+    def usable(path: str | Path) -> bool:
+        candidate = Path(path)
+        return candidate.is_file() and os.access(candidate, os.X_OK)
+
     configured = settings.soffice_path or os.getenv("SOFFICE_PATH")
     if configured:
-        return configured if Path(configured).is_file() else None
+        return configured if usable(configured) else None
     for command in ("soffice", "soffice.exe"):
         found = shutil.which(command)
         if found:
@@ -89,7 +93,20 @@ def find_soffice() -> str | None:
         Path("/usr/bin/soffice"), Path("/usr/local/bin/soffice"),
         Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
     ]
-    return next((str(path) for path in candidates if path.is_file()), None)
+    return next((str(path) for path in candidates if usable(path)), None)
+
+
+def _process_memory_mb() -> dict[str, float] | None:
+    """Read Linux resident and peak resident memory for server-side diagnostics."""
+    try:
+        values = {}
+        for line in Path("/proc/self/status").read_text(encoding="ascii").splitlines():
+            if line.startswith(("VmRSS:", "VmHWM:")):
+                key, raw, *_ = line.split()
+                values[key.rstrip(":").lower() + "_mb"] = round(int(raw) / 1024, 1)
+        return values or None
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def pdf_page_count(path: str | Path) -> int:
@@ -238,6 +255,8 @@ def export_pdf(docx_path: str | Path, job_folder: str | Path,
             stdout = stderr = None
             timed_out = False
             cause: BaseException | None = None
+            memory_before = _process_memory_mb()
+            memory_logged = False
             try:
                 completed = subprocess.run(
                     [executable, "--headless", "--norestore",
@@ -247,9 +266,16 @@ def export_pdf(docx_path: str | Path, job_folder: str | Path,
                 )
                 return_code = completed.returncode
                 stdout, stderr = completed.stdout, completed.stderr
+                memory_after = _process_memory_mb()
+                logger.info("PDF conversion server memory: before=%s after=%s",
+                            memory_before, memory_after)
+                memory_logged = True
                 exists = target.is_file()
                 size = target.stat().st_size if exists else 0
-                if exists and size > 0:
+                if return_code in (-9, 137):
+                    cause = subprocess.CalledProcessError(return_code, command_line,
+                                                          output=stdout, stderr=stderr)
+                elif exists and size > 0:
                     try:
                         pages = pdf_page_count(target)
                     except OSError as exc:
@@ -280,6 +306,10 @@ def export_pdf(docx_path: str | Path, job_folder: str | Path,
                 cause = exc
             except Exception as exc:
                 cause = exc
+            if not memory_logged:
+                memory_after = _process_memory_mb()
+                logger.info("PDF conversion server memory: before=%s after=%s",
+                            memory_before, memory_after)
 
             diagnostics = _snapshot(return_code, timed_out, stdout, stderr,
                                     command_line, total_started, target, attempt)
@@ -304,9 +334,12 @@ def export_pdf(docx_path: str | Path, job_folder: str | Path,
                 fallback_temporary = temporary_profile
 
         assert last_diagnostics is not None
-        message = ("PDF export timed out. Word output is still available."
-                   if last_diagnostics.timed_out else
-                   "PDF export failed. Word output is still available.")
+        if last_diagnostics.return_code in (-9, 137):
+            message = "The server ran out of memory making the PDF. Your Word file is ready."
+        else:
+            message = ("PDF export timed out. Word output is still available."
+                       if last_diagnostics.timed_out else
+                       "PDF export failed. Word output is still available.")
         error = PdfExportError(message, diagnostics=last_diagnostics, cause=last_cause)
         raise error from last_cause
 
