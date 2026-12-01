@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -84,6 +84,57 @@ class FrontMatterSettings(TemplateModel):
         "cover", "title_page", "certification", "dedication", "acknowledgements",
         "abstract", "table_of_contents", "list_of_figures", "list_of_tables",
     ]]
+    cover: "FrontPageSettings"
+    title_page: "FrontPageSettings"
+
+
+class FrontPageLine(TemplateModel):
+    id: str = Field(min_length=1)
+    text: str
+    font_size_pt: float = Field(ge=1, le=72)
+    bold: bool
+    italic: bool
+    all_caps: bool
+    alignment: Alignment
+    space_before_pt: float = Field(ge=0)
+    space_after_pt: float = Field(ge=0)
+    requires: list[str] | None = None
+
+    @field_validator("requires")
+    @classmethod
+    def validate_requires(cls, value):
+        allowed = {"title", "author", "matric_number", "department", "faculty",
+                   "institution", "degree", "supervisor", "month_year"}
+        unknown = set(value or []) - allowed
+        if unknown:
+            raise ValueError(f"requires contains unknown placeholder(s): {', '.join(sorted(unknown))}")
+        return value
+
+    @field_validator("text")
+    @classmethod
+    def validate_text_placeholders(cls, value):
+        allowed = {"title", "author", "matric_number", "department", "faculty",
+                   "institution", "degree", "supervisor", "month_year"}
+        for name in re.findall(r"\{([^{}]+)\}", value):
+            if name not in allowed:
+                raise ValueError(f"text contains unknown placeholder {{{name}}}")
+        return value
+
+
+class FrontPageSettings(TemplateModel):
+    lines: list[FrontPageLine]
+    page_break_before: bool = False
+    page_break_after: bool = False
+    border: "PageBorderSettings | None" = None
+
+
+class PageBorderSettings(TemplateModel):
+    enabled: bool = False
+    width_pt: float = Field(default=1, ge=0.25, le=12)
+
+
+FrontMatterSettings.model_rebuild()
+FrontPageSettings.model_rebuild()
 
 
 class MainBodySettings(TemplateModel):

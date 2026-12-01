@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 5, front matter
+- **Current phase:** Phase 6, table of contents and lists
 - **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that Phase 4's full suite passed (`pytest -q`: 156 passed, 0 failed) and visually checked sample B's section numbering in Word. Phase 9 (export and API) is finished and user-verified at commit `2c6e889`: `pytest -q` reported 184 passed, 0 failed. On Windows, a fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. With `outputs=both`, API processing took 18.84 seconds for the first sample B job and 5.86 seconds for the second; both returned DOCX and PDF, demonstrating persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local test/deployment verification remains for the user. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`. The Phase 9 and Phase 4 test/runtime results above were supplied and verified by the user.
 - **Last updated:** 2026-12-01
-- **Last commit:** Apply template page breaks to chapter paragraphs
+- **Last commit:** Add opt-in cover and title page generation (`c5156ce`)
 
 ## Phase checklist
 
@@ -15,7 +15,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - [x] 2. Template loading (general academic template)
 - [x] 3. Styles (margins, spacing, fonts, headings)
 - [x] 4. Sections and page numbering (user verified complete; full suite 156 passed, 0 failed on 2026-12-01)
-- [ ] 5. Front matter pages
+- [x] 5. Front matter pages (opt-in cover and title page generation implemented; local Python verification is pending)
 - [ ] 6. Table of contents, list of figures, list of tables
 - [ ] 7. APA references (flag problems, never rewrite)
 - [ ] 8. Equations and code listings
@@ -24,6 +24,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 - [ ] 10. Web interface (phone friendly)
 
 ## Done so far
+
+- Phase 5 adds opt-in `cover_mode=generate` while keeping `keep` as the default. Template-driven cover and title-page lines live in `templates/general-academic.json`, with Pydantic validation in `app/template_loader.py`. `FrontMatterDetails` validates and normalizes user details; generated paragraphs use `Formatly Cover` and `Formatly Title Page` styles and can be rebuilt on repeat runs. Safe detected cover text is removed and listed in the report and warning; protected cover content is retained with a warning. Missing details omit and report affected lines. The engine CLI, pipeline, API form validation, privacy-safe field-name logging, API docs, template spec, and tests are updated.
+- Phase 5 deliberately does not generate certification, dedication, acknowledgements, contents/lists, reference formatting, equations/code, or a web interface. The general academic front matter defaults still need comparison with school guides.
+- Phase 5 implementation was statically reviewed only because the phase prompt prohibits running Python. Run the verification commands under “How to run” before relying on the feature.
 
 - DOCX paragraph/table reader with formatting facts: `app/analysis/reader.py`.
 - JSON-ready structure records, scored heading detection and CLI report: `app/analysis/structure.py`, `app/analysis/heading_detector.py`.
@@ -60,14 +64,14 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Chapter page-break fix is implemented and statically reviewed. Python remains unavailable in this workspace, so the added sample B regression and full pytest suite have not been run here.
-- Phase 9b implementation is complete and statically reviewed. Python and Docker remain unavailable in this workspace, so run the verification commands below before deployment.
+- Phase 5 implementation is complete and statically reviewed. Python was not run in this workspace as directed by the phase prompt; the new tests and full suite still need to be run locally.
+- Phase 9b implementation is complete and statically reviewed. Python and Docker were not run in this workspace, so run the verification commands below before deployment.
 
 ## Next steps
 
-- Phase 5 task 1: generate cover, title, and certification pages from supplied details while preserving existing wording.
-- Phase 6 task 2: add a table of contents, list of figures, and list of tables to the pipeline.
-- Phase 7 task 3: apply APA reference layout and flag issues without rewriting references.
+- Phase 6 task 1: generate a table of contents from detected headings.
+- Phase 6 task 2: generate a list of figures from detected figure captions.
+- Phase 6 task 3: generate a list of tables from detected table captions.
 
 ## Decisions made
 
@@ -106,6 +110,8 @@ The AI assistant updates this file at the end of every task and before stopping.
 - Activate environment: `.venv\Scripts\Activate.ps1`
 - Run tests: `.venv\Scripts\python.exe -m pytest -q`
 - Format a copy: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic`
+- Generate cover and title pages for sample B: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic --cover generate --title "Effects of Study Habits on Academic Performance" --author "Sample Student" --matric "2020/12345" --department "Computer Science" --institution "Example University" --degree "Bachelor of Science" --supervisor "Dr. Sample" --month-year "November 2026" --output "storage/outputs/sample-b-front-matter.docx"`
+- Verify Phase 5 and the full project: `.venv\Scripts\python.exe -m pytest -q tests/test_front_matter.py tests/test_api.py` then `.venv\Scripts\python.exe -m pytest -q`
 - Run the app: `uvicorn app.main:app --reload`
 - Check a deployed API from PowerShell: `.venv\Scripts\python.exe scripts\smoke_test.py https://your-service-name.onrender.com "samples\messy\sample-b-fake-headings-bold-only.docx" --outputs both`
 - Optional local container check: `docker build -t formatly .` then `docker run --rm -p 8000:8000 formatly`

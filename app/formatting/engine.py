@@ -22,6 +22,7 @@ from app.analysis.reader import read_document
 from app.analysis.structure import DocumentStructure
 from app.formatting.styles import apply_template_styles, set_run_font_name
 from app.formatting.sections import apply_document_sections
+from app.formatting.front_matter import FrontMatterDetails, build_front_matter
 from app.template_loader import TemplateLoadError, load_template
 
 
@@ -38,6 +39,8 @@ class FormatCounts:
     redundant_page_breaks_removed: int = 0
     sections_created: int = 0
     section_numbering: list[bool] = field(default_factory=list)
+    cover_generated: bool = False
+    cover_lines_replaced: int = 0
 
 
 @dataclass
@@ -45,6 +48,8 @@ class FormatResult:
     output_path: Path
     counts: FormatCounts
     warnings: list[str] = field(default_factory=list)
+    replaced_cover_lines: list[str] = field(default_factory=list)
+    front_matter_omitted_lines: list[str] = field(default_factory=list)
 
 
 _UNSAFE_INLINE_TAGS = {
@@ -372,7 +377,8 @@ def _caption_location_warnings(document, structure: DocumentStructure, warnings:
 
 
 def format_document(input_path: str | Path, template_id: str,
-                    output_path: str | Path | None = None) -> FormatResult:
+                    output_path: str | Path | None = None, *, cover_mode: str = "keep",
+                    details: FrontMatterDetails | None = None) -> FormatResult:
     """Format a new copy of a DOCX, leaving its input file untouched."""
     source = Path(input_path)
     if source.suffix.casefold() != ".docx":
@@ -382,6 +388,8 @@ def format_document(input_path: str | Path, template_id: str,
     if source.stat().st_size == 0:
         raise ValueError("The .docx file is empty (0 bytes).")
     template = load_template(template_id)
+    if cover_mode not in {"keep", "generate"}:
+        raise ValueError("cover_mode must be 'keep' or 'generate'.")
     structure = detect_structure(source)
     try:
         document = Document(str(source))
@@ -510,12 +518,21 @@ def format_document(input_path: str | Path, template_id: str,
     _remove_redundant_page_breaks(document, counts, warnings)
     if counts.empty_paragraphs:
         warnings.append(f"Kept {counts.empty_paragraphs} empty paragraph(s) in place.")
+    replaced_cover_lines: list[str] = []
+    omitted_lines: list[str] = []
+    if cover_mode == "generate":
+        front_result = build_front_matter(document, template, details, structure)
+        warnings.extend(front_result.warnings)
+        counts.cover_generated = front_result.generated
+        counts.cover_lines_replaced = len(front_result.replaced_cover_lines)
+        replaced_cover_lines = front_result.replaced_cover_lines
+        omitted_lines = front_result.omitted_lines
     section_result = apply_document_sections(document, structure, template, paragraphs, warnings)
     counts.sections_created = section_result.sections_created
     counts.section_numbering = section_result.section_numbering
     destination.parent.mkdir(parents=True, exist_ok=True)
     document.save(str(destination))
-    return FormatResult(destination, counts, warnings)
+    return FormatResult(destination, counts, warnings, replaced_cover_lines, omitted_lines)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -523,9 +540,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("document", type=Path)
     parser.add_argument("--template", required=True, help="template id, such as general-academic")
     parser.add_argument("--output", type=Path, help="output DOCX path")
+    parser.add_argument("--cover", choices=("keep", "generate"), default="keep")
+    parser.add_argument("--title")
+    parser.add_argument("--author")
+    parser.add_argument("--matric")
+    parser.add_argument("--department")
+    parser.add_argument("--faculty")
+    parser.add_argument("--institution")
+    parser.add_argument("--degree")
+    parser.add_argument("--supervisor")
+    parser.add_argument("--month-year")
     args = parser.parse_args(argv)
     try:
-        result = format_document(args.document, args.template, args.output)
+        detail_values = {"title": args.title, "author": args.author,
+                         "matric_number": args.matric, "department": args.department,
+                         "faculty": args.faculty, "institution": args.institution,
+                         "degree": args.degree, "supervisor": args.supervisor,
+                         "month_year": args.month_year}
+        details = FrontMatterDetails(**detail_values) if args.cover == "generate" else None
+        result = format_document(args.document, args.template, args.output,
+                                 cover_mode=args.cover, details=details)
     except (ValueError, OSError, TemplateLoadError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -534,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Body paragraphs: {counts.body_paragraphs}")
     print(f"Captions: {counts.captions}; table cells: {counts.table_cells}; merged chapter titles: {counts.merged_chapter_titles}; redundant page breaks removed: {counts.redundant_page_breaks_removed}")
     print(f"Sections: {counts.sections_created}; page numbers by section: {counts.section_numbering}")
+    print(f"Cover generated: {counts.cover_generated}; replaced cover lines: {counts.cover_lines_replaced}")
     for warning in result.warnings:
         print(f"Warning: {warning}")
     print(f"Output: {result.output_path}")

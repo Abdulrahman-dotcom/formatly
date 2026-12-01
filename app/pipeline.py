@@ -9,6 +9,7 @@ from app.analysis.heading_detector import detect_structure
 from app.export.docx_export import export_docx
 from app.export.pdf_export import PdfExportError, export_pdf
 from app.formatting.engine import format_document
+from app.formatting.front_matter import FrontMatterDetails
 from app.template_loader import TemplateLoadError, load_template
 
 
@@ -60,11 +61,15 @@ def _report(structure, formatted) -> dict:
         "formatting_counts": asdict(formatted.counts),
         "warnings": list(formatted.warnings),
         "sections_created": formatted.counts.sections_created,
+        "cover_generated": formatted.counts.cover_generated,
+        "replaced_cover_lines": list(formatted.replaced_cover_lines),
+        "front_matter_omitted_lines": list(formatted.front_matter_omitted_lines),
     }
 
 
 def run_job(input_path: str | Path, template_id: str,
-            outputs, *, original_name: str | None = None) -> JobResult:
+            outputs, *, original_name: str | None = None, cover_mode: str = "keep",
+            details: FrontMatterDetails | None = None) -> JobResult:
     source = Path(input_path)
     started = time.perf_counter()
     requested = normalize_outputs(outputs)
@@ -76,7 +81,8 @@ def run_job(input_path: str | Path, template_id: str,
     folder = source.parent
     temporary_output = folder / "formatted-work.docx"
     try:
-        formatted = format_document(source, template_id, temporary_output)
+        formatted = format_document(source, template_id, temporary_output,
+                                   cover_mode=cover_mode, details=details)
         output_docx = export_docx(formatted.output_path, folder, original_name or source.name)
         warnings = list(formatted.warnings)
         pdf_path = None

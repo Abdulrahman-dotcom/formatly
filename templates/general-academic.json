@@ -74,7 +74,32 @@
       "table_of_contents",
       "list_of_figures",
       "list_of_tables"
-    ]
+    ],
+    "cover": {
+      "page_break_after": true,
+      "lines": [
+        {"id":"title","text":"{title}","font_size_pt":16,"bold":true,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":36,"requires":["title"]},
+        {"id":"by","text":"BY","font_size_pt":12,"bold":true,"italic":false,"all_caps":false,"alignment":"center","space_before_pt":0,"space_after_pt":12},
+        {"id":"author","text":"{author}","font_size_pt":12,"bold":true,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":12,"requires":["author"]},
+        {"id":"matric_number","text":"{matric_number}","font_size_pt":12,"bold":false,"italic":false,"all_caps":false,"alignment":"center","space_before_pt":0,"space_after_pt":24,"requires":["matric_number"]},
+        {"id":"department","text":"DEPARTMENT OF {department}","font_size_pt":12,"bold":true,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":12,"requires":["department"]},
+        {"id":"institution","text":"{institution}","font_size_pt":12,"bold":true,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":24,"requires":["institution"]},
+        {"id":"month_year","text":"{month_year}","font_size_pt":12,"bold":false,"italic":false,"all_caps":false,"alignment":"center","space_before_pt":0,"space_after_pt":0,"requires":["month_year"]}
+      ]
+    },
+    "title_page": {
+      "page_break_before": true,
+      "lines": [
+        {"id":"title","text":"{title}","font_size_pt":16,"bold":true,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":36,"requires":["title"]},
+        {"id":"by","text":"BY","font_size_pt":12,"bold":true,"italic":false,"all_caps":false,"alignment":"center","space_before_pt":0,"space_after_pt":12},
+        {"id":"author","text":"{author}","font_size_pt":12,"bold":true,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":12,"requires":["author"]},
+        {"id":"matric_number","text":"{matric_number}","font_size_pt":12,"bold":false,"italic":false,"all_caps":false,"alignment":"center","space_before_pt":0,"space_after_pt":24,"requires":["matric_number"]},
+        {"id":"submission","text":"A PROJECT SUBMITTED TO THE DEPARTMENT OF {department}, {institution}","font_size_pt":12,"bold":false,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":18,"requires":["department","institution"]},
+        {"id":"degree","text":"IN PARTIAL FULFILMENT OF THE REQUIREMENTS FOR THE AWARD OF {degree}","font_size_pt":12,"bold":false,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":18,"requires":["degree"]},
+        {"id":"supervisor","text":"SUPERVISED BY: {supervisor}","font_size_pt":12,"bold":false,"italic":false,"all_caps":true,"alignment":"center","space_before_pt":0,"space_after_pt":18,"requires":["supervisor"]},
+        {"id":"month_year","text":"{month_year}","font_size_pt":12,"bold":false,"italic":false,"all_caps":false,"alignment":"center","space_before_pt":0,"space_after_pt":0,"requires":["month_year"]}
+      ]
+    }
   },
   "main_body": {
     "page_number_format": "decimal",

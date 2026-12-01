@@ -25,6 +25,8 @@ from app.export.pdf_export import find_soffice
 from app.jobs import (cleanup_all_jobs, cleanup_expired_jobs, create_job, delete_job, display_filename,
                       job_folder, public_result, write_result)
 from app.pipeline import PipelineError, normalize_outputs, run_job
+from app.formatting.front_matter import FrontMatterDetails
+from pydantic import ValidationError
 from app.template_loader import TemplateLoadError, list_templates, load_template
 
 logger = logging.getLogger("formatly.api")
@@ -140,10 +142,35 @@ async def create_job_endpoint(
     file: UploadFile | None = File(default=None),
     template_id: str = Form(default="general-academic"),
     outputs: list[str] = Form(default=[]),
+    cover_mode: str = Form(default="keep"),
+    title: str | None = Form(default=None, max_length=300),
+    author: str | None = Form(default=None, max_length=200),
+    matric_number: str | None = Form(default=None, max_length=200),
+    department: str | None = Form(default=None, max_length=200),
+    faculty: str | None = Form(default=None, max_length=200),
+    institution: str | None = Form(default=None, max_length=200),
+    degree: str | None = Form(default=None, max_length=200),
+    supervisor: str | None = Form(default=None, max_length=200),
+    month_year: str | None = Form(default=None, max_length=200),
 ):
     # Keep the validation order stable so callers get a useful first error.
     if file is None:
         return _error("missing_file", "Choose a .docx file to upload.", 422)
+    if cover_mode not in {"keep", "generate"}:
+        await file.close()
+        return _error("validation_error", "cover_mode must be 'keep' or 'generate'.", 422)
+    try:
+        details = FrontMatterDetails(title=title, author=author, matric_number=matric_number,
+                                     department=department, faculty=faculty, institution=institution,
+                                     degree=degree, supervisor=supervisor, month_year=month_year)
+    except ValidationError as exc:
+        await file.close()
+        message = "; ".join(f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+                             for error in exc.errors(include_url=False))
+        return _error("validation_error", message or "Please check the front matter details.", 422)
+    provided_fields = [name for name, value in details.model_dump().items() if value]
+    if cover_mode == "generate":
+        logger.info("Front matter generation requested; provided fields: %s", ", ".join(provided_fields))
     raw_basename = (file.filename or "document.docx").replace("\\", "/").rsplit("/", 1)[-1]
     has_docx_extension = Path(raw_basename).suffix.casefold() == ".docx"
     content_type = (file.content_type or "").split(";", 1)[0].strip().casefold()
@@ -203,7 +230,8 @@ async def create_job_endpoint(
         try:
             async with semaphore:
                 result = await run_in_threadpool(run_job, input_path, template_id, requested,
-                                                 original_name=original_name)
+                                                 original_name=original_name, cover_mode=cover_mode,
+                                                 details=details if cover_mode == "generate" else None)
         except PipelineError as exc:
             logger.warning("Document processing failed for job %s: %s", job_id, exc)
             delete_job(job_id)

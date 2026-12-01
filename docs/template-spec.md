@@ -32,6 +32,7 @@ Templates are UTF-8 JSON data files in `templates/`. The loader validates each f
 | `front_matter.cover_title_font_size_pt` | Cover title size | Points; 6–72 | 16 |
 | `front_matter.cover_alignment` | Cover title alignment | `left`, `center`, `right`, `justify` | `center` |
 | `front_matter.section_order` | Sequence of front matter sections | Items: `cover`, `title_page`, `certification`, `dedication`, `acknowledgements`, `abstract`, `table_of_contents`, `list_of_figures`, `list_of_tables` | Cover, title page, certification, dedication, acknowledgements, abstract, table of contents, list of figures, list of tables |
+| `front_matter.cover` / `front_matter.title_page` | Opt-in generated cover and title page layout | Page settings with ordered `lines`; each line has an id, placeholder text, font size, emphasis, alignment and spacing; optional `requires` placeholder names control omission. Page breaks are booleans; optional border has `enabled` and `width_pt` (0.25–12). | See the JSON for `general-academic`; border is off unless enabled |
 | `main_body.page_number_format` | Main body numbering format | `lower-roman`, `upper-roman`, `decimal`, `lower-letter`, `upper-letter` | `decimal` |
 | `main_body.start_at` | First main-body page number | Integer; at least 1 | 1 |
 | `main_body.number_position` | Main-body page number placement | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` | `bottom-center` |
@@ -87,3 +88,7 @@ Each of `headings.level_1`, `headings.level_2`, and `headings.level_3` contains:
 - The default template directory is resolved from the project location, not the current working directory.
 
 Use `python -m app.template_loader` to list templates or `python -m app.template_loader general-academic` to view a readable summary.
+
+### Front matter generation
+
+The general academic cover and title page layouts are **defaults to verify against school guides**, not universal Nigerian university rules. Generation is opt-in through `cover_mode="generate"`; the default `keep` mode preserves the original cover content. Lines use plain placeholders: `{title}`, `{author}`, `{matric_number}`, `{department}`, `{faculty}`, `{institution}`, `{degree}`, `{supervisor}`, and `{month_year}`. Missing values omit the affected line and are reported. No date, institution, degree, or personal detail is guessed. Supplied details are trimmed, whitespace-collapsed, and limited to 200 characters each (300 for title). Generated paragraphs use `Formatly Cover` and `Formatly Title Page` styles for safe repeat runs.

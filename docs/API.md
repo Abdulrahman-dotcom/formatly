@@ -38,11 +38,17 @@ Invoke-RestMethod http://127.0.0.1:8000/api/templates
 
 ## `POST /api/jobs`
 
-Send multipart form data with a `.docx` file, optional `template_id` (default `general-academic`), and `outputs` (default `both`). Choose `docx`, `pdf`, or `both`. `outputs` may be comma-separated or sent more than once.
+Send multipart form data with a `.docx` file, optional `template_id` (default `general-academic`), and `outputs` (default `both`). Choose `docx`, `pdf`, or `both`. `outputs` may be comma-separated or sent more than once. Optional `cover_mode` accepts `keep` (default) or `generate`; `generate` also accepts `title`, `author`, `matric_number`, `department`, `faculty`, `institution`, `degree`, `supervisor`, and `month_year`. Each detail is optional text (200 characters maximum, or 300 for title), with whitespace normalized and control characters rejected. Leave `month_year` empty if it is unknown; the service never guesses it. Details are not written to server logs.
 
 ```powershell
 $job = curl.exe -sS -F "file=@samples/messy/sample-b-fake-headings-bold-only.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" -F "template_id=general-academic" -F "outputs=both" http://127.0.0.1:8000/api/jobs | ConvertFrom-Json
 $job
+```
+
+To opt in to generated pages, add fields to the same multipart request:
+
+```powershell
+$job = curl.exe -sS -F "file=@samples/messy/sample-b-fake-headings-bold-only.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" -F "outputs=docx" -F "cover_mode=generate" -F "title=Effects of Study Habits on Academic Performance" -F "author=Sample Student" -F "matric_number=2020/12345" -F "department=Computer Science" -F "institution=Example University" -F "degree=Bachelor of Science" -F "supervisor=Dr. Sample" -F "month_year=November 2026" http://127.0.0.1:8000/api/jobs | ConvertFrom-Json
 ```
 
 Success returns HTTP 201:
@@ -67,6 +73,9 @@ Success returns HTTP 201:
     "needs_review":[],
     "formatting_counts":{"headings_level_1":1,"headings_level_2":2,"headings_level_3":0,"body_paragraphs":10,"captions":0,"table_cells":0,"merged_chapter_titles":0,"empty_paragraphs":0,"redundant_page_breaks_removed":0,"sections_created":2,"section_numbering":[false,true]},
     "warnings":[],
+    "cover_generated":false,
+    "replaced_cover_lines":[],
+    "front_matter_omitted_lines":[],
     "sections_created":2,
     "pdf_page_count":12,
     "timing_seconds":2.31
@@ -76,6 +85,8 @@ Success returns HTTP 201:
 ```
 
 The report values above are an example; actual counts depend on the document. If PDF conversion fails, the completed job still includes a DOCX download and a warning. The job's `outputs` records the requested formats, and `downloads` lists the files that were produced.
+
+With `cover_mode=generate`, `cover_generated` reports whether pages were built, `replaced_cover_lines` lists the exact original cover text removed, and `front_matter_omitted_lines` identifies template lines skipped because details were missing. Warnings include the removed text and missing details. If detected cover paragraphs contain protected Word content, the original cover is kept and no generated pages are inserted. Requests without `cover_mode` keep the existing content unchanged.
 
 Common validation statuses: missing file 422 (`missing_file`); unsupported extension, content type, or non-DOCX ZIP 415 (`unsupported_file`); empty upload 400 (`empty_file`); size limit exceeded 413 (`file_too_large`); unknown template 404 (`unknown_template`); unsupported outputs 422 (`unknown_outputs`); damaged DOCX 422 (`invalid_docx`).
 

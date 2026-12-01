@@ -153,6 +153,7 @@ def test_validation_errors(client, monkeypatch):
 
     non_zip = upload(client, b"not a zip")
     assert non_zip.status_code == 415 and non_zip.json()["error"]["code"] == "unsupported_file"
+
     missing_document_xml = BytesIO()
     with ZipFile(missing_document_xml, "w") as archive:
         archive.writestr("readme.txt", "not a Word document")
@@ -171,6 +172,22 @@ def test_validation_errors(client, monkeypatch):
     invalid_docx = upload(client, corrupted.getvalue())
     assert invalid_docx.status_code == 422 and invalid_docx.json()["error"]["code"] == "invalid_docx"
     assert "could not be opened" in invalid_docx.json()["error"]["message"]
+
+
+def test_opt_in_cover_generation_and_detail_length_validation(client):
+    response = upload(client, data={
+        "outputs": "docx", "cover_mode": "generate", "author": "Sample Student",
+        "department": "Computing", "institution": "Example University",
+        "degree": "BSc", "month_year": "November 2026",
+    })
+    assert response.status_code == 201, response.text
+    report = response.json()["report"]
+    assert report["cover_generated"] is True
+    assert report["replaced_cover_lines"] == ["A small project title"]
+
+    invalid = upload(client, data={"cover_mode": "generate", "title": "x" * 301})
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["code"] == "validation_error"
 
 
 def test_path_traversal_filename_stays_in_job_folder(client):
