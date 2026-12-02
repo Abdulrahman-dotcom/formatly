@@ -203,20 +203,38 @@ def test_corrupt_processing_error_has_safe_stage_reference_and_redacted_log(clie
     assert secret not in caplog.text
 
 
-def test_processing_failed_response_includes_stage_and_reference(client, monkeypatch):
-    from app.pipeline import PipelineError
+def test_processing_failed_response_includes_stage_reference_and_private_log(
+        client, monkeypatch, caplog):
+    private_text = "StudentPrivateContentForFailureXYZ"
+    cover_detail = "PrivateSupervisorDetailForFailureXYZ"
+    private_filename = "student-private-upload.docx"
+    source = Document()
+    source.add_paragraph("CHAPTER ONE: INTRODUCTION", style="Heading 1")
+    source.add_paragraph(private_text)
+    stream = BytesIO()
+    source.save(stream)
 
-    def fail(*args, **kwargs):
-        raise PipelineError("We could not format this document. Please check the file and try again.",
-                            stage="sections")
+    def fail_at_sections(*args, stage_callback=None, **kwargs):
+        stage_callback("sections")
+        raise RuntimeError(f"{private_text} {cover_detail}")
 
-    monkeypatch.setattr(main, "run_job", fail)
-    response = upload(client, data={"outputs": "docx"})
+    monkeypatch.setattr("app.pipeline.format_document", fail_at_sections)
+    with caplog.at_level(logging.ERROR, logger="formatly.pipeline"):
+        response = upload(client, stream.getvalue(), filename=private_filename,
+                          data={"outputs": "docx", "cover_mode": "generate",
+                                "supervisor": cover_detail})
+
     assert response.status_code == 422
     error = response.json()["error"]
     assert error["stage"] == "sections"
     assert len(error["reference"]) == 32
     assert "could not format" in error["message"]
+    assert error["reference"] in caplog.text
+    assert "stage=sections" in caplog.text
+    assert "exception_class=RuntimeError" in caplog.text
+    assert private_text not in caplog.text
+    assert cover_detail not in caplog.text
+    assert private_filename not in caplog.text
 
 
 def test_opt_in_cover_generation_and_detail_length_validation(client):

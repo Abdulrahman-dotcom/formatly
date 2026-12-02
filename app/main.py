@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.analysis.reader import read_document
 from app.config import settings
+from app.errors import FormatError, safe_stage
 from app.export.docx_export import safe_display_name
 from app.export.pdf_export import find_soffice
 from app.jobs import (cleanup_all_jobs, cleanup_expired_jobs, create_job, delete_job, display_filename,
@@ -54,7 +55,7 @@ def _error(code: str, message: str, status: int, *, stage: str | None = None,
            reference: str | None = None) -> JSONResponse:
     error = {"code": code, "message": message}
     if stage is not None:
-        error["stage"] = stage
+        error["stage"] = safe_stage(stage)
     if reference is not None:
         error["reference"] = reference
     return JSONResponse(status_code=status, content={"error": error})
@@ -257,11 +258,11 @@ async def create_job_endpoint(
                                                  original_name=original_name, cover_mode=cover_mode,
                                                  details=details if cover_mode == "generate" else None,
                                                  toc_mode=toc_mode, job_id=job_id, file_size=size)
-        except PipelineError as exc:
+        except FormatError as exc:
             delete_job(job_id)
             message = "We could not format this document. Please check the file and try again."
             return _error("processing_failed", message, 422,
-                          stage=getattr(exc, "stage", "format"), reference=job_id)
+                          stage=exc.stage, reference=job_id)
         except Exception as exc:
             log_job_exception(logger, stage="format", job_id=job_id, file_size=size,
                               path=input_path, exc=exc)

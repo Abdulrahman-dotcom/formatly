@@ -10,6 +10,8 @@ import traceback
 from zipfile import BadZipFile, ZipFile
 import xml.etree.ElementTree as ET
 
+from app.errors import FormatError
+
 
 def _document_strings(path: str | Path) -> set[str]:
     """Collect text values from Word XML so accidental echoes can be redacted."""
@@ -68,8 +70,11 @@ def log_job_exception(logger: logging.Logger, *, stage: str, job_id: str,
     """Log stage, exception and complete sanitized traceback, never user text."""
     rendered = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     safe_traceback = _redact(rendered, path, sensitive_values)
-    safe_message = _redact(str(exc), path, sensitive_values)
+    root_exception = exc
+    while isinstance(root_exception, FormatError) and root_exception.__cause__ is not None:
+        root_exception = root_exception.__cause__
+    safe_message = _redact(str(root_exception), path, sensitive_values)
     logger.error(
         "Document job failed stage=%s exception_class=%s exception_message=%s job_id=%s file_size=%s\n%s",
-        stage, type(exc).__name__, safe_message, job_id, file_size, safe_traceback,
+        stage, type(root_exception).__name__, safe_message, job_id, file_size, safe_traceback,
     )

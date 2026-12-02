@@ -18,6 +18,7 @@ from docx.shared import Pt
 from docx.text.paragraph import Paragraph
 
 from app.analysis.heading_detector import detect_structure
+from app.errors import FormatError
 from app.formatting.engine import format_document, main
 from app.template_loader import load_template
 
@@ -136,6 +137,23 @@ def test_builtin_styles_take_all_style_settings_from_template(tmp_path):
         ) == "000000"
     assert result.styles["Normal"].font.size.pt == template.body.font_size_pt
     assert result.styles["Caption"].font.size.pt == template.captions.font_size_pt
+
+
+def test_unexpected_engine_failure_carries_active_format_stage(tmp_path, monkeypatch):
+    source = tmp_path / "input.docx"
+    document = Document()
+    document.add_paragraph("A short report")
+    document.save(source)
+
+    def fail_styles(*args, **kwargs):
+        raise RuntimeError("unexpected style processing failure")
+
+    monkeypatch.setattr("app.formatting.engine.apply_template_styles", fail_styles)
+    with pytest.raises(FormatError, match="unexpected style processing failure") as error:
+        format_document(source, "general-academic", tmp_path / "output.docx", toc_mode="keep")
+
+    assert error.value.stage == "format"
+    assert isinstance(error.value.__cause__, RuntimeError)
 
 
 def test_sample_b_chapters_start_on_pages_without_changing_source_or_text(tmp_path):

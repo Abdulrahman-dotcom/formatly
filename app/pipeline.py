@@ -8,6 +8,7 @@ import time
 
 from app.export.docx_export import export_docx
 from app.export.pdf_export import PdfExportError, export_pdf
+from app.errors import FormatError, safe_stage
 from app.formatting.engine import format_document
 from app.formatting.front_matter import FrontMatterDetails
 from app.template_loader import TemplateLoadError, load_template
@@ -26,12 +27,8 @@ class JobResult:
     timing_seconds: float = 0.0
 
 
-class PipelineError(ValueError):
+class PipelineError(FormatError):
     """A friendly pipeline input or formatting error."""
-
-    def __init__(self, message: str, *, stage: str = "format"):
-        super().__init__(message)
-        self.stage = stage
 
 
 def normalize_outputs(outputs) -> list[str]:
@@ -94,24 +91,42 @@ def run_job(input_path: str | Path, template_id: str,
 
     def mark_stage(stage: str) -> None:
         nonlocal current_stage
-        current_stage = stage
+        current_stage = safe_stage(stage)
+
+    def run_stage(stage: str, operation):
+        mark_stage(stage)
+        try:
+            return operation()
+        except PdfExportError:
+            raise
+        except FormatError as exc:
+            mark_stage(exc.stage)
+            raise
+        except Exception as exc:
+            raise FormatError(str(exc), stage=current_stage) from exc
 
     try:
-        requested = normalize_outputs(outputs)
-        load_template(template_id)
+        requested = run_stage("format", lambda: normalize_outputs(outputs))
+        run_stage("format", lambda: load_template(template_id))
         folder = source.parent
         temporary_output = folder / "formatted-work.docx"
-        formatted = format_document(source, template_id, temporary_output,
-                                   cover_mode=cover_mode, details=details, toc_mode=toc_mode,
-                                   toc_pdf_text_provider=toc_pdf_text_provider,
-                                   stage_callback=mark_stage)
-        current_stage = "format"
-        output_docx = export_docx(formatted.output_path, folder, original_name or source.name)
+        formatted = run_stage(
+            "format",
+            lambda: format_document(
+                source, template_id, temporary_output, cover_mode=cover_mode,
+                details=details, toc_mode=toc_mode,
+                toc_pdf_text_provider=toc_pdf_text_provider, stage_callback=mark_stage,
+            ),
+        )
+        output_docx = run_stage(
+            "format",
+            lambda: export_docx(formatted.output_path, folder, original_name or source.name),
+        )
         warnings = list(formatted.warnings)
         pdf_path = None
         page_count = None
         if "pdf" in requested:
-            current_stage = "pdf"
+            mark_stage("pdf")
             if formatted.toc_pdf_path is not None and formatted.toc_pdf_path.is_file():
                 pdf_path = output_docx.with_suffix(".pdf")
                 import shutil
@@ -119,7 +134,9 @@ def run_job(input_path: str | Path, template_id: str,
                 page_count = formatted.toc_pdf_page_count
             else:
                 try:
-                    pdf_path, page_count = export_pdf(output_docx, folder)
+                    pdf_path, page_count = run_stage(
+                        "pdf", lambda: export_pdf(output_docx, folder)
+                    )
                 except PdfExportError as exc:
                     log_job_exception(logging.getLogger("formatly.pipeline"), stage="pdf",
                                       job_id=actual_job_id, file_size=actual_size,
@@ -128,6 +145,7 @@ def run_job(input_path: str | Path, template_id: str,
                                                          Path(original_name).name if original_name else "",
                                                          Path(original_name).stem if original_name else ""]))
                     warnings.append(str(exc))
+        mark_stage("format")
         report = _report(formatted.structure, formatted)
         report["warnings"] = warnings
         if page_count is not None:
@@ -136,17 +154,21 @@ def run_job(input_path: str | Path, template_id: str,
         report["timing_seconds"] = elapsed
         return JobResult(output_docx, pdf_path, report, warnings, requested, page_count, elapsed)
     except Exception as exc:
-        log_job_exception(logging.getLogger("formatly.pipeline"), stage=current_stage,
+        stage = safe_stage(exc.stage) if isinstance(exc, FormatError) else current_stage
+        log_job_exception(logging.getLogger("formatly.pipeline"), stage=stage,
                           job_id=actual_job_id, file_size=actual_size,
                           path=source, exc=exc,
                           sensitive_values=([*(details.model_dump().values() if details else ()),
                                              original_name or "",
                                              Path(original_name).name if original_name else "",
                                              Path(original_name).stem if original_name else ""]))
-        if isinstance(exc, (ValueError, OSError, TemplateLoadError)):
-            raise PipelineError(str(exc), stage=current_stage) from exc
+        root_exception = exc
+        while isinstance(root_exception, FormatError) and root_exception.__cause__ is not None:
+            root_exception = root_exception.__cause__
+        if isinstance(root_exception, (ValueError, OSError, TemplateLoadError)):
+            raise PipelineError(str(exc), stage=stage) from exc
         raise PipelineError("The document could not be formatted. Please check the file and try again.",
-                            stage=current_stage) from exc
+                            stage=stage) from exc
     finally:
         if "temporary_output" in locals():
             temporary_output.unlink(missing_ok=True)

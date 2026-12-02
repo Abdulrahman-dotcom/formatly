@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Real-world document hardening (Part A complete; Part B in progress)
-- **Status:** Part A now creates and safely resolves missing built-in/custom styles, and the real-world student DOCX formats successfully. Its new tests and direct formatter verification passed. Full suite on 2026-12-02: 213 passed, 11 failed; remaining failures are in API temp-file cleanup, sample heading counts, and Phase 6 TOC assertions, and are recorded under Known issues. Part B stage-error wrapping and diagnostic reporting are under runtime verification. Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. Phase 4 was user-verified on December 1, 2026 (`pytest -q`: 156 passed, 0 failed) with a Word visual check of sample B. Phase 5 (cover page and title page) was user-verified on December 2, 2026 (`pytest -q`: 201 passed, 0 failed). Phase 6 (table of contents and lists) is implemented; its tests currently have failures listed below. Phase 9 (export and API) is user-verified at commit `2c6e889` (`pytest -q`: 184 passed, 0 failed). A fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. Two API jobs with `outputs=both` returned DOCX and PDF in 18.84 and 5.86 seconds, showing persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`.
+- **Current phase:** Real-world document hardening (Parts A and B complete)
+- **Status:** Missing styles are repaired, and the real-world student DOCX passes detection, formatting, and PDF export. Stage errors include safe stage names; API errors include the job reference; server logs redact document text, filenames, and cover details; diagnose counts all requested unusual-content categories. Full suite on 2026-12-02: 217 passed, 10 failed. The remaining failures are four sample Heading 1 count assertions and six Phase 6 TOC/sample/PDF assertions; the invalid-upload Windows file-lock failure is fixed. Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. Phase 4 was user-verified on December 1, 2026 (`pytest -q`: 156 passed, 0 failed) with a Word visual check of sample B. Phase 5 (cover page and title page) was user-verified on December 2, 2026 (`pytest -q`: 201 passed, 0 failed). Phase 6 (table of contents and lists) is implemented; its tests currently have failures listed below. Phase 9 (export and API) is user-verified at commit `2c6e889` (`pytest -q`: 184 passed, 0 failed). A fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. Two API jobs with `outputs=both` returned DOCX and PDF in 18.84 and 5.86 seconds, showing persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`.
 - **Last updated:** 2026-12-02
-- **Last commit:** Part A of real-world document hardening (commit to follow)
+- **Last commit:** Add stage errors and diagnose command
 
 ## Phase checklist
 
@@ -26,14 +26,14 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Done so far
 
 - Real-world hardening Part A adds `ensure_style` with Word-compatible built-in IDs, template-based Heading 1–3 styles, safe paragraph-style reads, and formatting support for missing, latent-only, or undefined styles. New tests cover sparse styles, API formatting, style inheritance/theme cleanup, detector counts and text preservation. `format_document` succeeds on `samples/messy/Olanrewaju Fatiah report_072924.docx`; it detects 81 headings and 19 chapters. Its comparison output is `storage/outputs/real-world-hardening-formatted.docx` (ignored by Git). The installed `python-docx` maps added names `Heading 1`, `Heading 2`, `Heading 3`, and `Caption` to style IDs `Heading1`, `Heading2`, `Heading3`, and `Caption`.
-- Processing failures carry a stage and reference job ID in the friendly API error. Server-only logs record the stage, exception class, redacted message, sanitized full traceback, job ID, and upload size; DOCX text, upload filenames, and cover details are scrubbed. Formatting stages expose read, detect, format, front matter, sections, and PDF markers without changing formatting decisions: `app/diagnostics.py`, `app/pipeline.py`, `app/main.py`, `app/formatting/engine.py`, `app/export/pdf_export.py`.
-- `python -m app.diagnose <path-to-docx> --template general-academic` runs isolated read, detection, formatting, front matter, sections, and optional PDF checks in a temporary folder, prints per-stage timing and failures, and counts unusual Word constructs. Tests cover damaged input, a normal sample, redacted fake-stage failures, API references, and diagnosis summaries: `app/diagnose.py`, `tests/test_diagnose.py`, `tests/test_pipeline.py`, `tests/test_api.py`.
+- Processing failures use `FormatError` with a safe stage; API errors include that stage and the job ID as `reference`. Server-only logs record the root exception class/message, sanitized full traceback, job ID, and byte size while scrubbing DOCX text, uploaded filenames, and cover details. `app/diagnostics.py`, `app/errors.py`, `app/pipeline.py`, `app/main.py`, and `app/formatting/engine.py` wrap/read stages and preserve friendly API messages.
+- `python -m app.diagnose <path-to-docx> --template general-academic` runs independent read, detection, formatting, front matter, sections, and optional PDF checks in a temporary folder; it prints stage timings/errors and counts images, tables, text boxes, content controls, comments, tracked changes, fields, section breaks, equations, footnotes, and missing built-in styles. Tests cover corrupt and normal files, injected failures, private logs, API references, and diagnostic summaries. The real document passed every stage; PDF export took 58.251 seconds. Counts: 13 images, 0 tables, 2 text boxes, 0 content controls, 0 comments, 8 tracked changes, 3 fields, 0 section breaks, 0 equations, 0 footnotes, and 145 missing built-in styles.
 
 - Phase 5 adds opt-in `cover_mode=generate` while keeping `keep` as the default. Template-driven cover and title-page lines live in `templates/general-academic.json`, with Pydantic validation in `app/template_loader.py`. `FrontMatterDetails` validates and normalizes user details; generated paragraphs use `Formatly Cover` and `Formatly Title Page` styles and can be rebuilt on repeat runs. Safe detected cover text is removed and listed in the report and warning; protected cover content is retained with a warning. Missing details omit and report affected lines. The engine CLI, pipeline, API form validation, privacy-safe field-name logging, API docs, template spec, and tests are updated.
 - Phase 5 deliberately does not generate certification, dedication, acknowledgements, contents/lists, reference formatting, equations/code, or a web interface. The general academic front matter defaults still need comparison with school guides.
 
 - Phase 6 adds cached Word TOC fields for detected headings, figure captions, and table captions; entries link to `_TocFormatly` bookmarks and contain cached `PAGEREF` results. Two PDF text passes calculate page numbers using the existing locked LibreOffice exporter; the last pass PDF is reused for the downloadable PDF. If conversion or text matching fails, fields remain updateable in Word and the report explains the fallback. `TOC_PAGE_NUMBERS` and `TOC_PASS_TIMEOUT_SECONDS` configure calculation. Front matter headings use `Formatly Front Heading` by default to stay out of the built-in TOC; `table_of_contents.include_front_matter` keeps them as Heading 1. Figure and table captions use separate styles. Generated pages and safe typed-page replacements follow template order; unsafe content is retained with a warning. API, CLI, template schema/docs, and XML-focused tests are updated.
-- Phase 6 deliberately excludes APA reference formatting, equations, code listings, and the web interface. The changes have not been run under Python or visually checked in Word/LibreOffice in this workspace.
+- Phase 6 deliberately excludes APA reference formatting, equations, code listings, and the web interface. The full suite now runs in this workspace; Phase 6-related failing assertions are listed under Known issues. No visual Word/LibreOffice review was made for Phase 6 in this task.
 
 - DOCX paragraph/table reader with formatting facts: `app/analysis/reader.py`.
 - JSON-ready structure records, scored heading detection and CLI report: `app/analysis/structure.py`, `app/analysis/heading_detector.py`.
@@ -70,15 +70,14 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Part A is complete and committed separately. Part B is being verified: stage failures must be wrapped with safe stage/reference data, logs must remain private, and diagnose must count missing built-in styles.
-- Phase 6 implementation is complete and statically reviewed. Python and LibreOffice were not run in this workspace; local verification remains.
-- Phase 9b implementation is complete and statically reviewed. Python and Docker were not run in this workspace, so run the verification commands below before deployment.
+- No active hardening work remains. Full-suite failures are recorded below; do not extend this task into Phase 6.
+- Phase 9b's Docker image has not been built in this workspace.
 
 ## Next steps
 
-- Finish Part B stage wrappers and safe API error references, retaining the existing public error shapes.
-- Add diagnose counts for missing built-in styles and verify corrupt, normal, and injected-stage-failure cases.
-- Run the full suite, record the result, commit Part B separately, and do not begin another phase.
+- Phase 7 task 1: inspect reference paragraphs and flag entries that do not match the selected APA pattern without rewriting them.
+- Phase 7 task 2: add template-driven APA validation settings and report fields, with clear warnings for uncertain matches.
+- Phase 7 task 3: add focused tests and documentation, then verify the checks on the sample documents.
 
 ## Decisions made
 
@@ -105,7 +104,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Known issues
 
-- Full suite on 2026-12-02 after Part A: 213 passed, 11 failed. One failure is a Windows `PermissionError` while deleting an invalid upload that is still open; four formatting sample cases fail expected Heading 1 counts; six TOC/sample/PDF assertions fail. The new Part A regression file passes all 7 tests. The API cleanup failure is being addressed in Part B; Phase 6 failures are outside this hardening task.
+- Full suite on 2026-12-02 after Part B: 217 passed, 10 failed in 218.64s. Four sample formatting cases fail expected Heading 1 counts; six TOC/sample/PDF assertions fail. The Part A regression file passes all 7 tests; API/pipeline/diagnose hardening cases pass. The Windows invalid-upload cleanup failure is fixed by parsing from an in-memory copy. Phase 6 failures are outside this hardening task.
 - Phase 4 tests and the full regression suite were verified by the user on 2026-12-01: `pytest -q` reported 156 passed, 0 failed.
 - Word rendering of sample B section boundaries and page fields was inspected by the user on 2026-12-01: no cover number, front matter i–iii, Chapter One starts at 1, and no blank pages.
 - The template loader previously rejected `lower-letter` and `upper-letter` page-number formats even though Phase 4 requires Word lowerLetter/upperLetter formats; those enum values are now accepted.

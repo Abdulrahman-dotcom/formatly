@@ -59,8 +59,9 @@ def test_pipeline_fake_stage_logs_traceback_without_document_text(tmp_path, monk
 
     monkeypatch.setattr("app.pipeline.format_document", fail_at_sections)
     with caplog.at_level(logging.ERROR, logger="formatly.pipeline"):
-        with pytest.raises(PipelineError):
+        with pytest.raises(PipelineError) as error:
             run_job(source, "general-academic", ["docx"], toc_mode="keep")
+    assert error.value.stage == "sections"
     assert "stage=sections" in caplog.text
     assert "exception_class=RuntimeError" in caplog.text
     assert "job_id=direct-run" in caplog.text

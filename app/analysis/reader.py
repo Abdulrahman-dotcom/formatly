@@ -1,6 +1,7 @@
 """Read formatting facts from a Word document without changing it."""
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 import re
 from typing import Any
@@ -47,7 +48,7 @@ def read_document(path: str | Path) -> list[dict[str, Any]]:
     if source.suffix.lower() != ".docx":
         raise ValueError("Please choose a .docx Word document.")
     try:
-        document = Document(str(source))
+        document = Document(BytesIO(source.read_bytes()))
     except Exception as exc:
         raise ValueError("This file could not be opened as a Word document. It may be empty, damaged, or password-protected.") from exc
     blocks: list[dict[str, Any]] = []

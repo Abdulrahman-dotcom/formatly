@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from docx import Document
 from docx.oxml.ns import qn
 
 from app.analysis.heading_detector import detect_structure
+from app.errors import FormatError
 from app.formatting.engine import format_document
 from app.formatting.front_matter import build_front_matter
 from app.formatting.sections import apply_document_sections
@@ -26,6 +28,11 @@ from app.template_loader import load_template
 
 
 STAGES = ("read", "detect", "format", "front_matter", "sections", "pdf")
+
+
+@lru_cache(maxsize=1)
+def _builtin_style_ids() -> frozenset[str]:
+    return frozenset(style.style_id for style in Document().styles if style.builtin)
 
 
 @contextmanager
@@ -41,13 +48,22 @@ def _temporary_storage(path: Path):
 def inspect_unusual_content(path: str | Path) -> dict[str, int]:
     """Count notable Word constructs from package XML without printing text."""
     counts = Counter()
+    defined_style_ids: set[str] = set()
     names = {"images": ("drawing", "pict"), "tables": ("tbl",),
              "text_boxes": ("txbxContent",), "content_controls": ("sdt",),
              "tracked_changes": ("ins", "del", "moveTo", "moveFrom"),
-             "comments": ("comment", "commentRangeStart"),
              "equations": ("oMath", "oMathPara"), "footnotes": ("footnoteReference",)}
     try:
         with ZipFile(path) as archive:
+            try:
+                styles_root = ET.fromstring(archive.read("word/styles.xml"))
+                defined_style_ids = {
+                    style.get(qn("w:styleId"))
+                    for style in styles_root.findall(qn("w:style"))
+                    if style.get(qn("w:styleId"))
+                }
+            except (KeyError, ET.ParseError):
+                pass
             for name in archive.namelist():
                 if not (name.startswith("word/") and name.endswith(".xml")):
                     continue
@@ -60,6 +76,10 @@ def inspect_unusual_content(path: str | Path) -> dict[str, int]:
                     for label, tags in names.items():
                         if tag in tags:
                             counts[label] += 1
+                    if name == "word/comments.xml" and tag == "comment":
+                        counts["comments"] += 1
+                    elif tag in {"commentRangeStart", "commentReference"}:
+                        counts["comment_references"] += 1
                     if tag == "fldSimple" or (tag == "fldChar"
                                                and element.get(qn("w:fldCharType")) == "begin"):
                         counts["fields"] += 1
@@ -75,9 +95,13 @@ def inspect_unusual_content(path: str | Path) -> dict[str, int]:
                             counts["existing_section_breaks"] -= 1
     except (OSError, BadZipFile):
         pass
+    if not counts["comments"]:
+        counts["comments"] = counts["comment_references"]
+    counts["missing_builtin_styles"] = len(_builtin_style_ids() - defined_style_ids)
     return {name: int(counts[name]) for name in (
         "images", "tables", "text_boxes", "content_controls", "comments",
         "tracked_changes", "fields", "existing_section_breaks", "equations", "footnotes",
+        "missing_builtin_styles",
     )}
 
 
@@ -115,13 +139,20 @@ def diagnose_document(path: str | Path, template_id: str = "general-academic", *
             summary[stage]["status"] = "OK"
             return result
         except Exception as exc:
-            internal = format_substage["name"] if stage == "format" else None
+            internal = (exc.stage if isinstance(exc, FormatError)
+                        else format_substage["name"] if stage == "format" else None)
             suffix = f" at {internal}" if internal and internal != "format" else ""
-            summary[stage]["status"] = f"FAILED ({type(exc).__name__}{suffix})"
-            summary[stage]["exception"] = f"{type(exc).__name__}: {exc}"
+            root_exception = exc
+            while isinstance(root_exception, FormatError) and root_exception.__cause__ is not None:
+                root_exception = root_exception.__cause__
+            summary[stage]["status"] = f"FAILED ({type(root_exception).__name__}{suffix})"
+            summary[stage]["exception"] = (
+                f"{type(root_exception).__name__}: {root_exception}"
+            )
             if internal and internal != "format":
                 summary[stage]["failed_substage"] = internal
-            print(f"\n{stage} failed{suffix}: {type(exc).__name__}: {exc}", file=stream)
+            print(f"\n{stage} failed{suffix}: "
+                  f"{type(root_exception).__name__}: {root_exception}", file=stream)
             print("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
                   file=stream, end="")
             return None
@@ -166,13 +197,9 @@ def diagnose_document(path: str | Path, template_id: str = "general-academic", *
         print(f"{stage}: {item['status']} ({item['seconds']:.3f}s)", file=stream)
 
     inventory = inspect_unusual_content(source)
-    unusual = {name: count for name, count in inventory.items() if count}
     print("Unusual content counts:", file=stream)
-    if unusual:
-        for name, count in unusual.items():
-            print(f"{name}: {count}", file=stream)
-    else:
-        print("none detected", file=stream)
+    for name, count in inventory.items():
+        print(f"{name}: {count}", file=stream)
     if temporary is not None:
         temporary.cleanup()
     return {"summary": summary, "unusual_content": inventory, "results": results,

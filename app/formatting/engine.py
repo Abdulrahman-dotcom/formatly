@@ -22,6 +22,7 @@ from docx.text.run import Run
 from app.analysis.heading_detector import detect_structure
 from app.analysis.reader import read_document
 from app.analysis.structure import DocumentStructure
+from app.errors import FormatError, safe_stage
 from app.formatting.styles import (apply_template_styles, ensure_style, safe_paragraph_style,
                                    set_run_font_name)
 from app.formatting.sections import apply_document_sections
@@ -389,11 +390,11 @@ def _caption_location_warnings(document, structure: DocumentStructure, warnings:
                 warnings.append(f"Table caption at paragraph {pos} is not directly above a table; it was not moved.")
 
 
-def format_document(input_path: str | Path, template_id: str,
-                    output_path: str | Path | None = None, *, cover_mode: str = "keep",
-                    details: FrontMatterDetails | None = None, toc_mode: str = "generate",
-                    toc_pdf_text_provider: PdfTextProvider | None = None,
-                    stage_callback: Callable[[str], None] | None = None) -> FormatResult:
+def _format_document_impl(input_path: str | Path, template_id: str,
+                          output_path: str | Path | None = None, *, cover_mode: str = "keep",
+                          details: FrontMatterDetails | None = None, toc_mode: str = "generate",
+                          toc_pdf_text_provider: PdfTextProvider | None = None,
+                          stage_callback: Callable[[str], None] | None = None) -> FormatResult:
     """Format a new copy of a DOCX, leaving its input file untouched."""
     mark_stage = stage_callback or (lambda _stage: None)
     source = Path(input_path)
@@ -418,11 +419,13 @@ def format_document(input_path: str | Path, template_id: str,
         read_document(source)
         raise ValueError("The file is damaged or password-protected.") from exc
 
+    mark_stage("format")
     destination = (Path(output_path) if output_path is not None else
                    Path(__file__).resolve().parents[2] / "storage" / "outputs" /
                    f"{source.stem}-formatted.docx")
     if destination.resolve() == source.resolve():
         raise ValueError("The output path must be different from the uploaded input file.")
+    mark_stage("detect")
     had_generated_toc = toc_mode == "generate" and remove_generated_entries(document)
     if had_generated_toc:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -646,6 +649,34 @@ def format_document(input_path: str | Path, template_id: str,
     document.save(str(destination))
     return FormatResult(destination, counts, warnings, replaced_cover_lines, omitted_lines,
                         replaced_toc_lines, toc_pdf_path, toc_pdf_page_count, structure)
+
+
+def format_document(input_path: str | Path, template_id: str,
+                    output_path: str | Path | None = None, *, cover_mode: str = "keep",
+                    details: FrontMatterDetails | None = None, toc_mode: str = "generate",
+                    toc_pdf_text_provider: PdfTextProvider | None = None,
+                    stage_callback: Callable[[str], None] | None = None) -> FormatResult:
+    """Format a copy and attach the active stage to any processing failure."""
+    current_stage = "read"
+
+    def mark_stage(stage: str) -> None:
+        nonlocal current_stage
+        current_stage = safe_stage(stage)
+        if stage_callback is not None:
+            stage_callback(current_stage)
+
+    try:
+        return _format_document_impl(
+            input_path, template_id, output_path, cover_mode=cover_mode,
+            details=details, toc_mode=toc_mode,
+            toc_pdf_text_provider=toc_pdf_text_provider, stage_callback=mark_stage,
+        )
+    except FormatError as exc:
+        if exc.stage == current_stage:
+            raise
+        raise FormatError(str(exc), stage=current_stage) from exc
+    except Exception as exc:
+        raise FormatError(str(exc), stage=current_stage) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
