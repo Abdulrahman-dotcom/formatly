@@ -169,9 +169,20 @@ class ReferenceSettings(TemplateModel):
 
 
 class TableOfContentsSettings(TemplateModel):
-    levels_included: int = Field(ge=1, le=3)
-    dot_leader: bool
+    levels_included: int = Field(default=3, ge=1, le=3)
+    dot_leader: bool = True
+    title_text: str = Field(default="TABLE OF CONTENTS", min_length=1)
+    include_front_matter: bool = False
+    indent_per_level_cm: float = Field(default=0.75, ge=0, le=10)
+    entry_font_size_pt: float = Field(default=12, ge=6, le=72)
+    entry_line_spacing: float = Field(default=1.0, ge=0.8, le=3.0)
+    space_after_pt: float = Field(default=6, ge=0)
+    bold_level_1: bool = False
+
+
+class ListPageSettings(TemplateModel):
     title_text: str = Field(min_length=1)
+    entry_font_size_pt: float = Field(default=12, ge=6, le=72)
 
 
 class CodeListingSettings(TemplateModel):
@@ -199,6 +210,8 @@ class Template(TemplateModel):
     captions: CaptionSettings
     references: ReferenceSettings
     table_of_contents: TableOfContentsSettings
+    list_of_figures: ListPageSettings
+    list_of_tables: ListPageSettings
     code_listing: CodeListingSettings
     equations: EquationSettings
 

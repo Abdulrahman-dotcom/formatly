@@ -16,7 +16,7 @@ def test_pipeline_formats_sample_b_to_docx(tmp_path):
         pytest.skip("sample B is not present")
     source = tmp_path / "input.docx"
     source.write_bytes(SAMPLE_B.read_bytes())
-    result = run_job(source, "general-academic", ["docx"])
+    result = run_job(source, "general-academic", ["docx"], toc_mode="keep")
     assert result.formatted_docx.is_file()
     assert result.pdf_path is None
     assert "heading_counts" in result.report
@@ -36,4 +36,4 @@ def test_pipeline_rejects_corrupted_document(tmp_path):
     source = tmp_path / "broken.docx"
     source.write_bytes(b"not a word file")
     with pytest.raises(PipelineError, match="could not be opened"):
-        run_job(source, "general-academic", ["docx"])
+        run_job(source, "general-academic", ["docx"], toc_mode="keep")

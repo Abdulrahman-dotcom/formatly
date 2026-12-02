@@ -6,7 +6,7 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Mm, Pt
+from docx.shared import Cm, Mm, Pt
 
 from app.template_loader import Template
 
@@ -182,3 +182,18 @@ def apply_template_styles(document, template: Template) -> None:
             style = styles[style_name]
             _set_style_font_families(style, template.body.font_name)
             _set_style_color(style, black=True)
+
+    for name, parent_name in (("Formatly Figure Caption", "Caption"),
+                              ("Formatly Table Caption", "Caption"),
+                              ("Formatly Front Heading", "Heading 1"),
+                              ("Formatly TOC", "Normal")):
+        style = styles[name] if name in styles else styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+        style.base_style = styles[parent_name]
+    front_heading = styles["Formatly Front Heading"]
+    front_heading.paragraph_format.page_break_before = template.headings.level_1.page_break_before
+    toc_style = styles["Formatly TOC"]
+    _set_style_font(toc_style, name=template.body.font_name,
+                    size=template.table_of_contents.entry_font_size_pt)
+    toc_style.paragraph_format.line_spacing = template.table_of_contents.entry_line_spacing
+    toc_style.paragraph_format.space_after = Pt(template.table_of_contents.space_after_pt)
+    _set_style_color(toc_style, black=True)

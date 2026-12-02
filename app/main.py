@@ -143,6 +143,7 @@ async def create_job_endpoint(
     template_id: str = Form(default="general-academic"),
     outputs: list[str] = Form(default=[]),
     cover_mode: str = Form(default="keep"),
+    toc_mode: str = Form(default="generate"),
     title: str | None = Form(default=None, max_length=300),
     author: str | None = Form(default=None, max_length=200),
     matric_number: str | None = Form(default=None, max_length=200),
@@ -159,6 +160,9 @@ async def create_job_endpoint(
     if cover_mode not in {"keep", "generate"}:
         await file.close()
         return _error("validation_error", "cover_mode must be 'keep' or 'generate'.", 422)
+    if toc_mode not in {"keep", "generate"}:
+        await file.close()
+        return _error("validation_error", "toc_mode must be 'keep' or 'generate'.", 422)
     try:
         details = FrontMatterDetails(title=title, author=author, matric_number=matric_number,
                                      department=department, faculty=faculty, institution=institution,
@@ -231,7 +235,8 @@ async def create_job_endpoint(
             async with semaphore:
                 result = await run_in_threadpool(run_job, input_path, template_id, requested,
                                                  original_name=original_name, cover_mode=cover_mode,
-                                                 details=details if cover_mode == "generate" else None)
+                                                 details=details if cover_mode == "generate" else None,
+                                                 toc_mode=toc_mode)
         except PipelineError as exc:
             logger.warning("Document processing failed for job %s: %s", job_id, exc)
             delete_job(job_id)

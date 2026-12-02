@@ -38,7 +38,9 @@ Invoke-RestMethod http://127.0.0.1:8000/api/templates
 
 ## `POST /api/jobs`
 
-Send multipart form data with a `.docx` file, optional `template_id` (default `general-academic`), and `outputs` (default `both`). Choose `docx`, `pdf`, or `both`. `outputs` may be comma-separated or sent more than once. Optional `cover_mode` accepts `keep` (default) or `generate`; `generate` also accepts `title`, `author`, `matric_number`, `department`, `faculty`, `institution`, `degree`, `supervisor`, and `month_year`. Each detail is optional text (200 characters maximum, or 300 for title), with whitespace normalized and control characters rejected. Leave `month_year` empty if it is unknown; the service never guesses it. Details are not written to server logs.
+Send multipart form data with a `.docx` file, optional `template_id` (default `general-academic`), and `outputs` (default `both`). Choose `docx`, `pdf`, or `both`. `outputs` may be comma-separated or sent more than once. Optional `cover_mode` accepts `keep` (default) or `generate`; `generate` also accepts `title`, `author`, `matric_number`, `department`, `faculty`, `institution`, `degree`, `supervisor`, and `month_year`. Each detail is optional text (200 characters maximum, or 300 for title), with whitespace normalized and control characters rejected. Leave `month_year` empty if it is unknown; the service never guesses it. Details are not written to server logs. Optional `toc_mode` accepts `generate` (default) or `keep`.
+
+TOC page-number passes use `TOC_PAGE_NUMBERS=auto` by default and convert the Word document to PDF twice through the existing locked LibreOffice profile; `TOC_PASS_TIMEOUT_SECONDS` caps each pass along with `PDF_EXPORT_TIMEOUT_SECONDS`. The final pass PDF is reused as the downloadable PDF when requested, so no additional conversion is needed. Set `TOC_PAGE_NUMBERS=off` to skip page calculation; Word fields remain available to update manually.
 
 ```powershell
 $job = curl.exe -sS -F "file=@samples/messy/sample-b-fake-headings-bold-only.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" -F "template_id=general-academic" -F "outputs=both" http://127.0.0.1:8000/api/jobs | ConvertFrom-Json
@@ -85,6 +87,8 @@ Success returns HTTP 201:
 ```
 
 The report values above are an example; actual counts depend on the document. If PDF conversion fails, the completed job still includes a DOCX download and a warning. The job's `outputs` records the requested formats, and `downloads` lists the files that were produced.
+
+The report includes `toc_generated`, `toc_entries`, `lists_generated`, `replaced_toc_lines`, and `toc_page_numbers` (`computed`, `pending-in-word`, or `off`). When automatic page calculation is unavailable, entries display a dash and the report explains how to update fields in Word. A typed contents/list page is replaced only when every entry is safe plain text ending with a page number; otherwise it is retained with a warning.
 
 With `cover_mode=generate`, `cover_generated` reports whether pages were built, `replaced_cover_lines` lists the exact original cover text removed, and `front_matter_omitted_lines` identifies template lines skipped because details were missing. Warnings include the removed text and missing details. If detected cover paragraphs contain protected Word content, the original cover is kept and no generated pages are inserted. Requests without `cover_mode` keep the existing content unchanged.
 

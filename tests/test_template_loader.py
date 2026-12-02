@@ -61,6 +61,14 @@ def test_general_academic_template_loads_with_default_values():
     assert template.references.style == "apa7"
     assert template.references.hanging_indent_cm == 1.27
     assert template.table_of_contents.levels_included == 3
+    assert template.table_of_contents.include_front_matter is False
+    assert template.table_of_contents.indent_per_level_cm == 0.75
+    assert template.table_of_contents.entry_font_size_pt == 12
+    assert template.table_of_contents.entry_line_spacing == 1.0
+    assert template.table_of_contents.space_after_pt == 6
+    assert template.table_of_contents.bold_level_1 is False
+    assert template.list_of_figures.title_text == "LIST OF FIGURES"
+    assert template.list_of_tables.title_text == "LIST OF TABLES"
     assert template.code_listing.font_name == "Consolas"
     assert template.equations.alignment == "center"
 

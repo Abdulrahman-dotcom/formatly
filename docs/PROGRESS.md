@@ -5,9 +5,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 ## Current status
 
 - **Current phase:** Phase 6, table of contents and lists
-- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. The user verified on December 1, 2026 that Phase 4's full suite passed (`pytest -q`: 156 passed, 0 failed) and visually checked sample B's section numbering in Word. Phase 5 (cover page and title page) is finished and user-verified on December 2, 2026: `pytest -q` reported 201 passed, 0 failed. Phase 9 (export and API) is finished and user-verified at commit `2c6e889`: `pytest -q` reported 184 passed, 0 failed. On Windows, a fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. With `outputs=both`, API processing took 18.84 seconds for the first sample B job and 5.86 seconds for the second; both returned DOCX and PDF, demonstrating persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local test/deployment verification remains for the user. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`. The Phase 9 and Phase 4 test/runtime results above were supplied and verified by the user.
-- **Last updated:** 2026-12-01
-- **Last commit:** Add opt-in cover and title page generation (`c5156ce`)
+- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. Phase 4 was user-verified on December 1, 2026 (`pytest -q`: 156 passed, 0 failed) with a Word visual check of sample B. Phase 5 (cover page and title page) was user-verified on December 2, 2026 (`pytest -q`: 201 passed, 0 failed). Phase 6 (table of contents and lists) is implemented and statically reviewed; Python tests and LibreOffice output were not run in this workspace, so local verification remains. Phase 9 (export and API) is user-verified at commit `2c6e889` (`pytest -q`: 184 passed, 0 failed). A fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. Two API jobs with `outputs=both` returned DOCX and PDF in 18.84 and 5.86 seconds, showing persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local verification remains. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`.
+- **Last updated:** 2026-12-02
+- **Last commit:** Build Word table of contents and caption lists
 
 ## Phase checklist
 
@@ -16,7 +16,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 - [x] 3. Styles (margins, spacing, fonts, headings)
 - [x] 4. Sections and page numbering (user verified complete; full suite 156 passed, 0 failed on 2026-12-01)
 - [x] 5. Front matter pages (opt-in cover and title page generation; user verified `pytest -q`: 201 passed, 0 failed on 2026-12-02)
-- [ ] 6. Table of contents, list of figures, list of tables
+- [x] 6. Table of contents, list of figures, list of tables (implementation complete; static review only, local verification pending)
 - [ ] 7. APA references (flag problems, never rewrite)
 - [ ] 8. Equations and code listings
 - [x] 9. Export and API (finished; user verified 184 passed, 0 failed on 2026-12-01)
@@ -27,6 +27,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 - Phase 5 adds opt-in `cover_mode=generate` while keeping `keep` as the default. Template-driven cover and title-page lines live in `templates/general-academic.json`, with Pydantic validation in `app/template_loader.py`. `FrontMatterDetails` validates and normalizes user details; generated paragraphs use `Formatly Cover` and `Formatly Title Page` styles and can be rebuilt on repeat runs. Safe detected cover text is removed and listed in the report and warning; protected cover content is retained with a warning. Missing details omit and report affected lines. The engine CLI, pipeline, API form validation, privacy-safe field-name logging, API docs, template spec, and tests are updated.
 - Phase 5 deliberately does not generate certification, dedication, acknowledgements, contents/lists, reference formatting, equations/code, or a web interface. The general academic front matter defaults still need comparison with school guides.
+
+- Phase 6 adds cached Word TOC fields for detected headings, figure captions, and table captions; entries link to `_TocFormatly` bookmarks and contain cached `PAGEREF` results. Two PDF text passes calculate page numbers using the existing locked LibreOffice exporter; the last pass PDF is reused for the downloadable PDF. If conversion or text matching fails, fields remain updateable in Word and the report explains the fallback. `TOC_PAGE_NUMBERS` and `TOC_PASS_TIMEOUT_SECONDS` configure calculation. Front matter headings use `Formatly Front Heading` by default to stay out of the built-in TOC; `table_of_contents.include_front_matter` keeps them as Heading 1. Figure and table captions use separate styles. Generated pages and safe typed-page replacements follow template order; unsafe content is retained with a warning. API, CLI, template schema/docs, and XML-focused tests are updated.
+- Phase 6 deliberately excludes APA reference formatting, equations, code listings, and the web interface. The changes have not been run under Python or visually checked in Word/LibreOffice in this workspace.
 
 - DOCX paragraph/table reader with formatting facts: `app/analysis/reader.py`.
 - JSON-ready structure records, scored heading detection and CLI report: `app/analysis/structure.py`, `app/analysis/heading_detector.py`.
@@ -63,13 +66,14 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
+- Phase 6 implementation is complete and statically reviewed. Python and LibreOffice were not run in this workspace; local verification remains.
 - Phase 9b implementation is complete and statically reviewed. Python and Docker were not run in this workspace, so run the verification commands below before deployment.
 
 ## Next steps
 
-- Phase 6 task 1: generate a table of contents from detected headings.
-- Phase 6 task 2: generate a list of figures from detected figure captions.
-- Phase 6 task 3: generate a list of tables from detected table captions.
+- Phase 7 task 1: inspect reference paragraphs and flag entries that do not match the selected APA pattern without rewriting them.
+- Phase 7 task 2: add template-driven APA validation settings and report fields, with clear warnings for uncertain matches.
+- Phase 7 task 3: add focused tests and documentation, then verify the checks on the sample documents.
 
 ## Decisions made
 
@@ -107,6 +111,8 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 - Activate environment: `.venv\Scripts\Activate.ps1`
 - Run tests: `.venv\Scripts\python.exe -m pytest -q`
+- Verify Phase 6: `.venv\Scripts\python.exe -m pytest -q tests/test_toc.py` then `.venv\Scripts\python.exe -m pytest -q`
+- Format sample B for the Phase 6 Word/PDF review: `.venv\Scripts\python.exe -m app.formatting.engine "samples\messy\sample-b-fake-headings-bold-only.docx" --template general-academic --toc generate --output "storage\outputs\sample-b-phase6.docx"`; then open both outputs with `Start-Process "storage\outputs\sample-b-phase6.docx"` and `Start-Process "storage\outputs\sample-b-phase6-toc-preview.pdf"`.
 - Format a copy: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic`
 - Generate cover and title pages for sample B: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic --cover generate --title "Effects of Study Habits on Academic Performance" --author "Sample Student" --matric "2020/12345" --department "Computer Science" --institution "Example University" --degree "Bachelor of Science" --supervisor "Dr. Sample" --month-year "November 2026" --output "storage/outputs/sample-b-front-matter.docx"`
 - Verify Phase 5 and the full project: `.venv\Scripts\python.exe -m pytest -q tests/test_front_matter.py tests/test_api.py` then `.venv\Scripts\python.exe -m pytest -q`

@@ -54,6 +54,16 @@ Templates are UTF-8 JSON data files in `templates/`. The loader validates each f
 | `table_of_contents.levels_included` | Maximum heading depth in the contents | Integer; 1–3 | 3 |
 | `table_of_contents.dot_leader` | Use dotted leaders between titles and page numbers | Boolean | `true` |
 | `table_of_contents.title_text` | Contents page title | Non-empty text | `TABLE OF CONTENTS` |
+| `table_of_contents.include_front_matter` | Include detected front matter headings in the Word heading styles and contents | Boolean | `false` |
+| `table_of_contents.indent_per_level_cm` | Left indent added at each contents level | Centimetres; zero or greater | `0.75` |
+| `table_of_contents.entry_font_size_pt` | Contents entry type size | Points; 6–72 | `12` |
+| `table_of_contents.entry_line_spacing` | Contents entry line-height multiplier | 0.8–3.0 | `1.0` |
+| `table_of_contents.space_after_pt` | Space after contents entries | Points; zero or greater | `6` |
+| `table_of_contents.bold_level_1` | Bold level-1 contents entries | Boolean | `false` |
+| `list_of_figures.title_text` | List of Figures page title | Non-empty text | `LIST OF FIGURES` |
+| `list_of_figures.entry_font_size_pt` | Figure-list entry type size | Points; 6–72 | `12` |
+| `list_of_tables.title_text` | List of Tables page title | Non-empty text | `LIST OF TABLES` |
+| `list_of_tables.entry_font_size_pt` | Table-list entry type size | Points; 6–72 | `12` |
 | `code_listing.font_name` | Code listing typeface | Non-empty font name | `Consolas` |
 | `code_listing.font_size_pt` | Code listing size | Points; 6–72 | 10 |
 | `code_listing.line_spacing` | Code listing line-height multiplier | Multiplier; 0.8–3.0 | 1.0 |
@@ -92,3 +102,5 @@ Use `python -m app.template_loader` to list templates or `python -m app.template
 ### Front matter generation
 
 The general academic cover and title page layouts are **defaults to verify against school guides**, not universal Nigerian university rules. Generation is opt-in through `cover_mode="generate"`; the default `keep` mode preserves the original cover content. Lines use plain placeholders: `{title}`, `{author}`, `{matric_number}`, `{department}`, `{faculty}`, `{institution}`, `{degree}`, `{supervisor}`, and `{month_year}`. Missing values omit the affected line and are reported. No date, institution, degree, or personal detail is guessed. Supplied details are trimmed, whitespace-collapsed, and limited to 200 characters each (300 for title). Generated paragraphs use `Formatly Cover` and `Formatly Title Page` styles for safe repeat runs.
+
+Phase 6 uses real Word `TOC` fields for the contents and caption lists. The fields include cached entries and page references for viewers that do not update fields. `table_of_contents.include_front_matter` defaults to false, so detected front matter uses the separate `Formatly Front Heading` style and stays out of Word's built-in heading collection. Figure and table captions receive `Formatly Figure Caption` and `Formatly Table Caption` styles. These settings and titles are template data; no page layout values are embedded in the formatter.

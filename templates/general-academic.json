@@ -129,7 +129,21 @@
   "table_of_contents": {
     "levels_included": 3,
     "dot_leader": true,
-    "title_text": "TABLE OF CONTENTS"
+    "title_text": "TABLE OF CONTENTS",
+    "include_front_matter": false,
+    "indent_per_level_cm": 0.75,
+    "entry_font_size_pt": 12,
+    "entry_line_spacing": 1.0,
+    "space_after_pt": 6,
+    "bold_level_1": false
+  },
+  "list_of_figures": {
+    "title_text": "LIST OF FIGURES",
+    "entry_font_size_pt": 12
+  },
+  "list_of_tables": {
+    "title_text": "LIST OF TABLES",
+    "entry_font_size_pt": 12
   },
   "code_listing": {
     "font_name": "Consolas",

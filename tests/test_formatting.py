@@ -1,4 +1,4 @@
-﻿"""Tests for template-driven, copy-based DOCX styling."""
+"""Tests for template-driven, copy-based DOCX styling."""
 from __future__ import annotations
 
 import hashlib
@@ -58,7 +58,7 @@ def test_real_samples_format_to_copy_and_preserve_text(tmp_path, sample_name):
     structure = detect_structure(source)
     output = tmp_path / f"{source.stem}-formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     assert result.output_path == output
     assert output.is_file() and output.resolve() != source.resolve()
@@ -79,7 +79,7 @@ def test_real_samples_format_to_copy_and_preserve_text(tmp_path, sample_name):
     }
     assert formatted_heading_counts[1] == (
         sum(h.level == 1 for h in structure.headings)
-        + len(structure.front_matter) + len(structure.back_matter)
+        + len(structure.back_matter)
     )
     assert formatted_heading_counts[2] == sum(h.level == 2 for h in structure.headings)
     assert formatted_heading_counts[3] == sum(h.level == 3 for h in structure.headings)
@@ -113,7 +113,7 @@ def test_builtin_styles_take_all_style_settings_from_template(tmp_path):
     document.save(source)
     output = tmp_path / "styled.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     result = Document(output)
     template = load_template("general-academic")
@@ -149,7 +149,7 @@ def test_sample_b_chapters_start_on_pages_without_changing_source_or_text(tmp_pa
     output = tmp_path / "sample-b-chapter-breaks.docx"
     template = load_template("general-academic")
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     assert _sha(source) == original_hash
@@ -212,7 +212,7 @@ def test_body_direct_font_is_cleared_while_emphasis_is_preserved(tmp_path):
     doc.save(source)
     output = tmp_path / "body-formatted.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     paragraph = next(p for p in formatted.paragraphs if p.text == expected_text)
@@ -264,7 +264,7 @@ def test_short_bold_centered_first_paragraph_keeps_template_font_as_title(tmp_pa
     output = tmp_path / "centered-title-formatted.docx"
     template = load_template("general-academic")
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted_title = Document(output).paragraphs[0]
     assert formatted_title.text == "Bold title"
@@ -303,7 +303,7 @@ def test_body_run_xml_has_no_font_overrides_and_style_has_no_theme_fonts(tmp_pat
     output = tmp_path / "theme-fonts-formatted.docx"
     template = load_template("general-academic")
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     with ZipFile(output) as archive:
@@ -393,7 +393,7 @@ def test_body_effective_font_is_selected_by_normal_style(tmp_path):
     output = tmp_path / "effective-font-formatted.docx"
     template = load_template("general-academic")
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     with ZipFile(output) as archive:
@@ -423,7 +423,7 @@ def test_cover_and_title_only_receive_template_font_name(tmp_path):
     doc.save(source)
     output = tmp_path / "cover-formatted.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     title_after, cover_after = formatted.paragraphs[:2]
@@ -446,7 +446,7 @@ def test_split_chapter_title_is_merged_with_break_and_counted(tmp_path):
     doc.save(source)
     output = tmp_path / "split-formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     assert len(formatted.paragraphs) == 2
@@ -470,7 +470,7 @@ def test_paragraph_with_image_is_not_deleted_or_reformatted(tmp_path):
     doc.save(source)
     output = tmp_path / "image-formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     assert len(formatted.paragraphs) == 1
@@ -488,7 +488,7 @@ def test_table_text_is_preserved_and_uses_template_spacing(tmp_path):
     doc.save(source)
     output = tmp_path / "table-formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     cell_paragraph = Document(output).tables[0].cell(0, 0).paragraphs[0]
     template = load_template("general-academic")
@@ -513,8 +513,8 @@ def test_formatting_is_idempotent_for_heading_styles(tmp_path):
     first = tmp_path / "first.docx"
     second = tmp_path / "second.docx"
 
-    format_document(source, "general-academic", first)
-    format_document(first, "general-academic", second)
+    format_document(source, "general-academic", first, toc_mode="keep")
+    format_document(first, "general-academic", second, toc_mode="keep")
 
     assert _body_text(Document(first)) == _body_text(Document(second))
     assert [p.style.name for p in Document(first).paragraphs] == [
@@ -532,14 +532,14 @@ def test_friendly_input_errors(tmp_path, filename, message):
     if filename == "empty.docx":
         source.write_bytes(b"")
     with pytest.raises((ValueError, FileNotFoundError), match=message):
-        format_document(source, "general-academic", tmp_path / "out.docx")
+        format_document(source, "general-academic", tmp_path / "out.docx", toc_mode="keep")
 
 
 def test_damaged_file_and_unknown_template_have_friendly_errors(tmp_path):
     damaged = tmp_path / "damaged.docx"
     damaged.write_bytes(b"not a zip file")
     with pytest.raises(ValueError, match="could not be opened as a Word document"):
-        format_document(damaged, "general-academic", tmp_path / "out.docx")
+        format_document(damaged, "general-academic", tmp_path / "out.docx", toc_mode="keep")
     valid = tmp_path / "valid.docx"
     Document().save(valid)
     with pytest.raises(ValueError, match="not found"):
@@ -610,7 +610,7 @@ def test_break_only_paragraph_before_heading1_is_removed_and_text_preserved(tmp_
     before_words = " ".join(" ".join(_body_text(Document(source))).split())
     output = tmp_path / "formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     assert result.counts.redundant_page_breaks_removed == 1
@@ -630,7 +630,7 @@ def test_break_is_removed_across_empty_paragraph_gap_before_heading1(tmp_path):
     document.save(source)
     output = tmp_path / "formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     assert result.counts.redundant_page_breaks_removed == 1
     assert not _break_paragraphs_before_heading1(Document(output))
@@ -645,7 +645,7 @@ def test_trailing_break_in_text_paragraph_is_removed_but_text_remains(tmp_path):
     document.save(source)
     output = tmp_path / "formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     text_after = next(p for p in formatted.paragraphs if p.text.startswith("This paragraph ends"))
@@ -673,7 +673,7 @@ def test_break_is_kept_before_non_heading1_content(tmp_path, target_kind):
     document.save(source)
     output = tmp_path / "formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     assert result.counts.redundant_page_breaks_removed == 0
@@ -710,7 +710,7 @@ def test_break_paragraph_with_protected_structure_is_kept_but_break_removed(tmp_
     document.save(source)
     output = tmp_path / "formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     preserved = next(p for p in formatted.paragraphs
@@ -730,7 +730,7 @@ def test_page_break_inside_table_cell_is_kept(tmp_path):
     document.save(source)
     output = tmp_path / "formatted.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     formatted = Document(output)
     cell_paragraph = formatted.tables[0].cell(0, 0).paragraphs[0]
@@ -745,7 +745,7 @@ def test_samples_b_and_c_have_no_break_paragraph_before_heading1(tmp_path, sampl
         pytest.skip(f"Optional sample file is missing: {sample_name}")
     output = tmp_path / f"{source.stem}-formatted.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     assert not _break_paragraphs_before_heading1(Document(output))
 
@@ -759,8 +759,8 @@ def test_redundant_page_break_removal_is_idempotent(tmp_path):
     first = tmp_path / "first.docx"
     second = tmp_path / "second.docx"
 
-    first_result = format_document(source, "general-academic", first)
-    second_result = format_document(first, "general-academic", second)
+    first_result = format_document(source, "general-academic", first, toc_mode="keep")
+    second_result = format_document(first, "general-academic", second, toc_mode="keep")
 
     assert first_result.counts.redundant_page_breaks_removed == 1
     assert second_result.counts.redundant_page_breaks_removed == 0

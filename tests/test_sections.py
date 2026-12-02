@@ -128,7 +128,7 @@ def test_samples_a_to_c_have_cover_front_and_body_sections_with_numbering(tmp_pa
     output = tmp_path / f"{source.stem}-sections.docx"
     template = load_template("general-academic")
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, relationships, parts = _read_package(output)
     sections = _section_properties(document_xml)
@@ -176,8 +176,8 @@ def test_samples_preserve_text_detector_counts_and_section_idempotence(tmp_path,
     before_tokens = _document_paragraph_tokens(source)
     before_counts = _detector_counts(source)
 
-    first_result = format_document(source, "general-academic", output)
-    second_result = format_document(output, "general-academic", second)
+    first_result = format_document(source, "general-academic", output, toc_mode="keep")
+    second_result = format_document(output, "general-academic", second, toc_mode="keep")
 
     assert first_result.counts.sections_created == 3
     assert second_result.counts.sections_created == 3
@@ -201,7 +201,7 @@ def test_sample_section_breaks_do_not_stack_page_breaks_or_empty_carriers(tmp_pa
     source = _sample(sample_name)
     output = tmp_path / f"{source.stem}-no-blank-pages.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, _, _ = _read_package(output)
     assert not document_xml.xpath(
@@ -226,7 +226,7 @@ def test_sample_section_breaks_precede_front_matter_and_first_chapter(tmp_path, 
     structure = detect_structure(source)
     output = tmp_path / f"{source.stem}-boundaries.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, _, _ = _read_package(output)
     body = document_xml.find("w:body", NS)
@@ -252,7 +252,7 @@ def test_sample_d_sections_cover_abstract_and_main_body_from_xml(tmp_path):
     structure = detect_structure(source)
     output = tmp_path / "sample-d-section-ranges.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, _, _ = _read_package(output)
     body = document_xml.find("w:body", NS)
@@ -316,7 +316,7 @@ def test_no_front_matter_creates_cover_and_main_body_sections(tmp_path):
     document.save(source)
     output = tmp_path / "no-front-output.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     assert result.counts.sections_created == 2
     assert result.counts.section_numbering == [False, True]
@@ -333,7 +333,7 @@ def test_no_cover_starts_with_front_matter_then_main_body(tmp_path):
     document.save(source)
     output = tmp_path / "no-cover-output.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     assert result.counts.sections_created == 2
     assert result.counts.section_numbering == [True, True]
@@ -354,7 +354,7 @@ def test_table_before_boundary_remains_in_previous_section(tmp_path):
     document.save(source)
     output = tmp_path / "table-before-boundary-output.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, _, _ = _read_package(output)
     children = list(document_xml.find("w:body", NS))
@@ -378,7 +378,7 @@ def test_no_main_body_heading_keeps_one_section_and_warns(tmp_path, monkeypatch)
         title="A plain paragraph", cover_lines=1, cover_page_lines=["A plain paragraph"],
     ))
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     assert result.counts.sections_created == 1
     assert len(Document(output).sections) == 1
@@ -405,7 +405,7 @@ def test_existing_sections_and_footer_text_are_replaced_but_header_text_survives
     document.save(source)
     output = tmp_path / "existing-sections-output.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     assert result.counts.sections_created == 3
     assert len(Document(output).sections) == 3
@@ -424,7 +424,7 @@ def test_show_number_on_cover_adds_front_format_page_field(tmp_path, monkeypatch
     _basic_front_body_document(source)
     output = tmp_path / "cover-number-output.docx"
 
-    result = format_document(source, "general-academic", output)
+    result = format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, relationships, parts = _read_package(output)
     cover_ref = _section_properties(document_xml)[0].find("w:footerReference", NS)
@@ -449,7 +449,7 @@ def test_template_number_position_controls_part_and_alignment(tmp_path, monkeypa
     _basic_front_body_document(source)
     output = tmp_path / f"position-{part_kind}-output.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, relationships, parts = _read_package(output)
     section = _section_properties(document_xml)[-1]
@@ -475,7 +475,7 @@ def test_main_body_numbering_start_comes_from_template(tmp_path, monkeypatch):
     _basic_front_body_document(source)
     output = tmp_path / "start-at-seven-output.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, _, _ = _read_package(output)
     main_section = _section_properties(document_xml)[-1]
@@ -498,7 +498,7 @@ def test_template_number_formats_map_to_word_pgnumtype(tmp_path, monkeypatch,
     _basic_front_body_document(source)
     output = tmp_path / f"format-{format_name}-output.docx"
 
-    format_document(source, "general-academic", output)
+    format_document(source, "general-academic", output, toc_mode="keep")
 
     document_xml, _, _ = _read_package(output)
     main_section = _section_properties(document_xml)[-1]

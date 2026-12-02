@@ -5,12 +5,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import time
 
-from app.analysis.heading_detector import detect_structure
 from app.export.docx_export import export_docx
 from app.export.pdf_export import PdfExportError, export_pdf
 from app.formatting.engine import format_document
 from app.formatting.front_matter import FrontMatterDetails
 from app.template_loader import TemplateLoadError, load_template
+from app.formatting.toc import PdfTextProvider
 
 
 @dataclass
@@ -64,38 +64,50 @@ def _report(structure, formatted) -> dict:
         "cover_generated": formatted.counts.cover_generated,
         "replaced_cover_lines": list(formatted.replaced_cover_lines),
         "front_matter_omitted_lines": list(formatted.front_matter_omitted_lines),
+        "toc_generated": formatted.counts.toc_generated,
+        "toc_entries": formatted.counts.toc_entries,
+        "lists_generated": list(formatted.counts.lists_generated),
+        "replaced_toc_lines": list(formatted.replaced_toc_lines),
+        "toc_page_numbers": formatted.counts.toc_page_numbers,
     }
 
 
 def run_job(input_path: str | Path, template_id: str,
             outputs, *, original_name: str | None = None, cover_mode: str = "keep",
-            details: FrontMatterDetails | None = None) -> JobResult:
+            details: FrontMatterDetails | None = None, toc_mode: str = "generate",
+            toc_pdf_text_provider: PdfTextProvider | None = None) -> JobResult:
     source = Path(input_path)
     started = time.perf_counter()
     requested = normalize_outputs(outputs)
     try:
         load_template(template_id)
-        structure = detect_structure(source)
     except (TemplateLoadError, ValueError, OSError) as exc:
         raise PipelineError(str(exc)) from exc
     folder = source.parent
     temporary_output = folder / "formatted-work.docx"
     try:
         formatted = format_document(source, template_id, temporary_output,
-                                   cover_mode=cover_mode, details=details)
+                                   cover_mode=cover_mode, details=details, toc_mode=toc_mode,
+                                   toc_pdf_text_provider=toc_pdf_text_provider)
         output_docx = export_docx(formatted.output_path, folder, original_name or source.name)
         warnings = list(formatted.warnings)
         pdf_path = None
         page_count = None
         if "pdf" in requested:
-            try:
-                pdf_path, page_count = export_pdf(output_docx, folder)
-            except PdfExportError as exc:
-                import logging
-                logging.getLogger("formatly.pipeline").error(
-                    "PDF export failed; diagnostic details: %r", exc.diagnostic_dict())
-                warnings.append(str(exc))
-        report = _report(structure, formatted)
+            if formatted.toc_pdf_path is not None and formatted.toc_pdf_path.is_file():
+                pdf_path = output_docx.with_suffix(".pdf")
+                import shutil
+                shutil.copy2(formatted.toc_pdf_path, pdf_path)
+                page_count = formatted.toc_pdf_page_count
+            else:
+                try:
+                    pdf_path, page_count = export_pdf(output_docx, folder)
+                except PdfExportError as exc:
+                    import logging
+                    logging.getLogger("formatly.pipeline").error(
+                        "PDF export failed; diagnostic details: %r", exc.diagnostic_dict())
+                    warnings.append(str(exc))
+        report = _report(formatted.structure, formatted)
         report["warnings"] = warnings
         if page_count is not None:
             report["pdf_page_count"] = page_count
@@ -112,3 +124,4 @@ def run_job(input_path: str | Path, template_id: str,
         raise PipelineError("The document could not be formatted. Please check the file and try again.") from exc
     finally:
         temporary_output.unlink(missing_ok=True)
+        temporary_output.with_name(f"{temporary_output.stem}-toc-preview.pdf").unlink(missing_ok=True)

@@ -58,7 +58,9 @@ def make_docx() -> bytes:
 
 def upload(client, content: bytes | None = None, *, filename="test.docx", content_type=DOCX_MIME, data=None):
     value = content if content is not None else make_docx()
-    return client.post("/api/jobs", files={"file": (filename, value, content_type)}, data=data or {})
+    payload = {"toc_mode": "keep"}
+    payload.update(data or {})
+    return client.post("/api/jobs", files={"file": (filename, value, content_type)}, data=payload)
 
 
 def text_tokens(document: Document) -> list[str]:
@@ -165,6 +167,9 @@ def test_validation_errors(client, monkeypatch):
 
     bad_output = upload(client, data={"outputs": "word"})
     assert bad_output.status_code == 422 and bad_output.json()["error"]["code"] == "unknown_outputs"
+    bad_toc_mode = upload(client, data={"toc_mode": "ignore"})
+    assert bad_toc_mode.status_code == 422
+    assert bad_toc_mode.json()["error"]["code"] == "validation_error"
 
     corrupted = BytesIO()
     with ZipFile(corrupted, "w") as archive:
@@ -188,6 +193,17 @@ def test_opt_in_cover_generation_and_detail_length_validation(client):
     invalid = upload(client, data={"cover_mode": "generate", "title": "x" * 301})
     assert invalid.status_code == 422
     assert invalid.json()["error"]["code"] == "validation_error"
+
+
+def test_toc_generation_is_the_api_default(client):
+    response = client.post("/api/jobs", files={
+        "file": ("test.docx", make_docx(), DOCX_MIME),
+    }, data={"outputs": "docx"})
+    assert response.status_code == 201, response.text
+    report = response.json()["report"]
+    assert report["toc_generated"] is True
+    assert report["toc_entries"] >= 1
+    assert report["toc_page_numbers"] in {"computed", "pending-in-word", "off"}
 
 
 def test_path_traversal_filename_stays_in_job_folder(client):

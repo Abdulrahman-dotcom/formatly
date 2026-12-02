@@ -5,6 +5,7 @@ import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
 import sys
+import tempfile
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -23,6 +24,8 @@ from app.analysis.structure import DocumentStructure
 from app.formatting.styles import apply_template_styles, set_run_font_name
 from app.formatting.sections import apply_document_sections
 from app.formatting.front_matter import FrontMatterDetails, build_front_matter
+from app.formatting.toc import (ContentsBuildResult, PdfTextProvider, finalize_page_numbers,
+                                prepare_contents, remove_generated_entries)
 from app.template_loader import TemplateLoadError, load_template
 
 
@@ -41,6 +44,10 @@ class FormatCounts:
     section_numbering: list[bool] = field(default_factory=list)
     cover_generated: bool = False
     cover_lines_replaced: int = 0
+    toc_generated: bool = False
+    toc_entries: int = 0
+    lists_generated: list[str] = field(default_factory=list)
+    toc_page_numbers: str = "off"
 
 
 @dataclass
@@ -50,6 +57,10 @@ class FormatResult:
     warnings: list[str] = field(default_factory=list)
     replaced_cover_lines: list[str] = field(default_factory=list)
     front_matter_omitted_lines: list[str] = field(default_factory=list)
+    replaced_toc_lines: list[str] = field(default_factory=list)
+    toc_pdf_path: Path | None = None
+    toc_pdf_page_count: int | None = None
+    structure: DocumentStructure | None = None
 
 
 _UNSAFE_INLINE_TAGS = {
@@ -378,7 +389,8 @@ def _caption_location_warnings(document, structure: DocumentStructure, warnings:
 
 def format_document(input_path: str | Path, template_id: str,
                     output_path: str | Path | None = None, *, cover_mode: str = "keep",
-                    details: FrontMatterDetails | None = None) -> FormatResult:
+                    details: FrontMatterDetails | None = None, toc_mode: str = "generate",
+                    toc_pdf_text_provider: PdfTextProvider | None = None) -> FormatResult:
     """Format a new copy of a DOCX, leaving its input file untouched."""
     source = Path(input_path)
     if source.suffix.casefold() != ".docx":
@@ -390,7 +402,8 @@ def format_document(input_path: str | Path, template_id: str,
     template = load_template(template_id)
     if cover_mode not in {"keep", "generate"}:
         raise ValueError("cover_mode must be 'keep' or 'generate'.")
-    structure = detect_structure(source)
+    if toc_mode not in {"keep", "generate"}:
+        raise ValueError("toc_mode must be 'keep' or 'generate'.")
     try:
         document = Document(str(source))
     except Exception as exc:
@@ -403,6 +416,19 @@ def format_document(input_path: str | Path, template_id: str,
                    f"{source.stem}-formatted.docx")
     if destination.resolve() == source.resolve():
         raise ValueError("The output path must be different from the uploaded input file.")
+    had_generated_toc = toc_mode == "generate" and remove_generated_entries(document)
+    if had_generated_toc:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix="formatly-analysis-", suffix=".docx",
+                                         dir=destination.parent, delete=False) as temporary:
+            analysis_path = Path(temporary.name)
+        try:
+            document.save(str(analysis_path))
+            structure = detect_structure(analysis_path)
+        finally:
+            analysis_path.unlink(missing_ok=True)
+    else:
+        structure = detect_structure(source)
     warnings: list[str] = []
     counts = FormatCounts(
         headings_level_1=sum(h.level == 1 for h in structure.headings),
@@ -456,6 +482,8 @@ def format_document(input_path: str | Path, template_id: str,
             paragraphs.pop(heading.positions[1], None)
 
     for pos, paragraph in list(paragraphs.items()):
+        if toc_mode == "keep" and paragraph.style and paragraph.style.name == "Formatly TOC":
+            continue
         if not paragraph.text.strip():
             if not _has_unsupported_content(paragraph):
                 counts.empty_paragraphs += 1
@@ -465,6 +493,17 @@ def format_document(input_path: str | Path, template_id: str,
         if _has_unsupported_content(paragraph):
             heading = heading_by_position.get(pos)
             if heading is not None or pos in front_back or pos in caption_positions:
+                if pos in front_back:
+                    is_front_heading = pos in {item.position for item in structure.front_matter}
+                    if is_front_heading and toc_mode == "generate" and not template.table_of_contents.include_front_matter:
+                        _set_style(paragraph, "Formatly Front Heading")
+                    else:
+                        _set_style(paragraph, "Heading 1")
+                elif pos in caption_positions:
+                    caption_type = next(item.facts.get("caption_type") for item in structure.captions
+                                        if item.position == pos)
+                    _set_style(paragraph, "Formatly Figure Caption" if caption_type == "figure"
+                               else "Formatly Table Caption")
                 run_cleanup.append((paragraph, True))
             elif pos not in title_positions and pos not in cover_positions:
                 run_cleanup.append((paragraph, False))
@@ -484,12 +523,22 @@ def format_document(input_path: str | Path, template_id: str,
             run_cleanup.append((paragraph, True))
             continue
         if pos in front_back:
-            _set_style(paragraph, "Heading 1")
+            if (toc_mode == "keep" and paragraph.style
+                    and paragraph.style.name == "Formatly Front Heading"):
+                continue
+            is_front_heading = pos in {item.position for item in structure.front_matter}
+            if is_front_heading and toc_mode == "generate" and not template.table_of_contents.include_front_matter:
+                _set_style(paragraph, "Formatly Front Heading")
+            else:
+                _set_style(paragraph, "Heading 1")
             _clear_paragraph_format(paragraph)
             run_cleanup.append((paragraph, True))
             continue
         if pos in caption_positions:
-            _set_style(paragraph, "Caption")
+            caption_type = next(item.facts.get("caption_type") for item in structure.captions
+                                if item.position == pos)
+            _set_style(paragraph, "Formatly Figure Caption" if caption_type == "figure"
+                       else "Formatly Table Caption")
             _clear_paragraph_format(paragraph)
             run_cleanup.append((paragraph, True))
             continue
@@ -527,12 +576,61 @@ def format_document(input_path: str | Path, template_id: str,
         counts.cover_lines_replaced = len(front_result.replaced_cover_lines)
         replaced_cover_lines = front_result.replaced_cover_lines
         omitted_lines = front_result.omitted_lines
-    section_result = apply_document_sections(document, structure, template, paragraphs, warnings)
+    replaced_toc_lines: list[str] = []
+    toc_pdf_path = None
+    toc_pdf_page_count = None
+    contents_result = ContentsBuildResult()
+    if toc_mode == "generate":
+        contents_result = prepare_contents(document, template, structure, paragraphs)
+        warnings.extend(contents_result.warnings)
+        counts.toc_generated = contents_result.toc_generated
+        counts.toc_entries = contents_result.toc_entries
+        counts.lists_generated = contents_result.lists_generated
+        replaced_toc_lines = contents_result.replaced_toc_lines
+    section_structure = structure
+    section_paragraphs = paragraphs
+    if (toc_mode == "generate" and contents_result.first_generated_heading is not None
+            and structure.front_matter):
+        original_first = min(structure.front_matter, key=lambda item: item.position)
+        children_now = list(document.element.body.iterchildren())
+        generated_before_front = (children_now.index(contents_result.first_generated_heading._p)
+                                  < children_now.index(paragraphs[original_first.position]._p))
+        if generated_before_front:
+            from dataclasses import replace
+            from app.analysis.structure import Section
+            section_structure = replace(
+                structure,
+                front_matter=[Section(contents_result.page_titles[0],
+                                      "table of contents", -1), *structure.front_matter],
+            )
+            section_paragraphs = dict(paragraphs)
+            section_paragraphs[-1] = contents_result.first_generated_heading
+    elif toc_mode == "generate" and contents_result.first_generated_heading is not None:
+        from dataclasses import replace
+        from app.analysis.structure import Section
+        section_structure = replace(
+            structure,
+            front_matter=[Section(contents_result.page_titles[0], "table of contents", -1)],
+        )
+        section_paragraphs = dict(paragraphs)
+        section_paragraphs[-1] = contents_result.first_generated_heading
+    section_result = apply_document_sections(document, section_structure, template,
+                                             section_paragraphs, warnings)
     counts.sections_created = section_result.sections_created
     counts.section_numbering = section_result.section_numbering
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if toc_mode == "generate" and contents_result.field_pages:
+        status, toc_pdf_path, toc_pdf_page_count, toc_warnings = finalize_page_numbers(
+            document, contents_result, template, destination,
+            pdf_text_provider=toc_pdf_text_provider,
+        )
+        counts.toc_page_numbers = status
+        warnings.extend(toc_warnings)
+    else:
+        counts.toc_page_numbers = "off"
     document.save(str(destination))
-    return FormatResult(destination, counts, warnings, replaced_cover_lines, omitted_lines)
+    return FormatResult(destination, counts, warnings, replaced_cover_lines, omitted_lines,
+                        replaced_toc_lines, toc_pdf_path, toc_pdf_page_count, structure)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -550,6 +648,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--degree")
     parser.add_argument("--supervisor")
     parser.add_argument("--month-year")
+    parser.add_argument("--toc", choices=("generate", "keep"), default="generate")
     args = parser.parse_args(argv)
     try:
         detail_values = {"title": args.title, "author": args.author,
@@ -559,7 +658,7 @@ def main(argv: list[str] | None = None) -> int:
                          "month_year": args.month_year}
         details = FrontMatterDetails(**detail_values) if args.cover == "generate" else None
         result = format_document(args.document, args.template, args.output,
-                                 cover_mode=args.cover, details=details)
+                                 cover_mode=args.cover, details=details, toc_mode=args.toc)
     except (ValueError, OSError, TemplateLoadError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -569,6 +668,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Captions: {counts.captions}; table cells: {counts.table_cells}; merged chapter titles: {counts.merged_chapter_titles}; redundant page breaks removed: {counts.redundant_page_breaks_removed}")
     print(f"Sections: {counts.sections_created}; page numbers by section: {counts.section_numbering}")
     print(f"Cover generated: {counts.cover_generated}; replaced cover lines: {counts.cover_lines_replaced}")
+    print(f"TOC generated: {counts.toc_generated}; entries: {counts.toc_entries}; page numbers: {counts.toc_page_numbers}")
+    if result.toc_pdf_path:
+        print(f"TOC PDF: {result.toc_pdf_path}")
     for warning in result.warnings:
         print(f"Warning: {warning}")
     print(f"Output: {result.output_path}")
