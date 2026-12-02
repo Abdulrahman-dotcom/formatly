@@ -1,0 +1,40 @@
+Continue Formatly. Read AGENTS.md, .github/copilot-instructions.md and docs/PROGRESS.md first. You can run commands in the terminal; verify everything you change by running it. Do NOT start Phase 6 or any later phase until this task passes.
+
+TASK: REAL-WORLD QUALITY PASS. The benchmark is a real student SIWES report: samples/messy/Olanrewaju Fatiah report_072924.docx (keep it out of Git). Formatting it today gives a result that is the opposite of the product goal. I rendered the formatted output (85 pages) and found the problems below. Fix the causes, not just this file: other real documents will look similar.
+
+WHAT IS WRONG (measured on the formatted output)
+1. 37 of 85 pages are blank or nearly blank (about 20 are completely blank). Cause: 20 EMPTY paragraphs were given the Heading 1 style, and Heading 1 has page_break_before from the template, so each one forces a new page.
+2. The cover page is scattered over pages 1 to 8: each cover line (title, "UNDERTAKEN AT", the laboratory name, "COLLEGE OF MEDICINE", the author, the matric number and others) became a Heading 1 or Heading 2 and therefore starts its own page. Cover lines before the first front matter heading must never be headings (this rule exists in Phase 1; find out why it did not apply here, probably because the first paragraph holds a logo image, or because of how the document starts).
+3. Lines such as "BY", "SUBMITTED TO DEPARTMENT OF MICROBIOLOGY", the signature block lines ("OLANREWAJU FATHIA OPEYEMI ____", "SIWES SUPERVISOR ... SIGNATURE AND DATE") and the matric number were turned into Heading 2 or 3.
+4. The student's own typed contents lines ("Chapter 1:-Introduction5", "Chapter 2;-Description of the establishment7", and so on) were detected as real chapters, so the chapter count and heading lists contain duplicates with page numbers glued to the text. Typed contents and list-of-figures entries must never become headings.
+5. Short field labels ("MATERIALS:", "MATERIALS", "PROCEDURE", "SPECIMEN", "BRIEF HISTORY;") were made Heading 2 or 3, which would pollute a table of contents. Treat a short line that ends in a colon or semicolon and is followed by list items or a short paragraph as a label, not a heading, unless it is numbered or uses a real heading style.
+6. Page numbers run 1 to 85 straight through, including on the cover and front pages. They must follow the plan: no number on the cover, lower roman on the front matter, decimal from 1 at the first chapter. Find out why Phase 4 did not apply here (print the section plan; check whether the original's own section breaks and footers interfered).
+7. The front matter headings (CERTIFICATION, DEDICATION, ACKNOWLEDGEMENT) look like body text: small, left aligned, not bold, not centred. The style "Formatly Front Heading" must look like Heading 1 (same font size, bold, caps, centred, same spacing, page break before).
+8. Check what the original does that we might be breaking: it has a logo image on the first paragraph, 9 pictures, a SmartArt diagram (word/diagrams), two section breaks and three footers. All of these must survive and render.
+
+FIXES TO MAKE
+A. Never apply a heading style, a page break, caps or any heading formatting to an empty or whitespace-only paragraph, or to a paragraph that contains only an image, drawing or field. Count and ignore them. Empty paragraphs remain as they are. Add a guard in the engine, not only in the detector: after styling, assert that no paragraph with a Heading style is empty, and repair it (set it back to Normal) with a warning if it happens.
+B. Apply the cover rule correctly and make the detector robust to a first paragraph that holds only an image. Print, in `diagnose`, the detected title, the cover lines, the first front matter heading and the first chapter heading.
+C. Typed contents detection: a run of consecutive short paragraphs that end in a page number (digits or roman numerals, possibly after dots, tabs or spaces, possibly glued to the text as in "Introduction5") or contain a tab followed by a number, placed after a "Table of Contents", "Contents", "List of Figures", "List of Tables" or "List of Plates" heading, is typed contents. None of those lines may be a heading, a chapter or a caption. Also treat "List of Plates" as a front matter keyword and "Report overview" as an ordinary heading candidate only if it passes the normal tests.
+D. Labels, signature blocks and form lines are never headings: lines containing runs of underscores, "SIGNATURE", "DATE" fields, lines ending in a colon or semicolon (see 5), and short lines in the cover or certification area.
+E. Heading level decisions for this kind of report: chapters are "CHAPTER n: TITLE" lines; numbered "1.1 Title" lines are level 2; "3.4.1 Title" is level 3. The inconsistent duplicates of the same headings typed in two different styles (for example "3.1 Introduction to Microbiology" typed once in the contents and once in the body) must not both be counted.
+F. Page numbering and sections must work on this document (see 6). The plan for numbering is a product rule: cover without a number, front matter in lower roman, body in decimal starting at 1.
+G. "Formatly Front Heading" must look like Heading 1 (see 7), and the Phase 3b blank-page rule must hold: no manual page break directly before a page-break-before heading.
+H. Add a BLANK PAGE GUARD. After formatting, when LibreOffice is available (the PDF is made anyway), count blank pages in the PDF (no text and no images; pypdf is already available or may be added to requirements.txt; tell me which) and return a warning "N blank pages" in the report. Never remove anything automatically because of it. Add the page count of the original (converted with the same LibreOffice) to the report so I can compare original and formatted lengths.
+I. Extend `python -m app.diagnose` with a "quality" section: pages before and after, blank pages, headings by level, empty headings (must be 0), heading texts that end in a page number (must be 0), cover lines that became headings (must be 0), sections and their page number formats.
+
+ACCEPTANCE CRITERIA FOR THE BENCHMARK DOCUMENT (add a test that runs the whole pipeline on it, skipped when the file is missing)
+- chapters == 5 (CHAPTER 1 to CHAPTER 5), counted once each;
+- zero empty headings; zero headings ending in a digit run that looks like a page number;
+- none of the cover lines before CERTIFICATION is a heading;
+- zero blank pages in the PDF, and the formatted page count is not more than 10 percent above the original's page count (tell me both numbers);
+- the cover appears on one or two pages, and the first section has no page number; the front matter uses lower roman; the body starts at 1;
+- all 9 pictures, the logo and the SmartArt part are still present and rendered; text is identical before and after (compare all non-empty paragraph texts in order);
+- "CERTIFICATION", "DEDICATION", "ACKNOWLEDGEMENT" are styled like chapter headings.
+Also build SMALL SYNTHETIC TESTS for each cause, so the fixes are protected even when the real file is not on the machine: empty paragraphs between text; a cover of 8 short bold centred lines before a CERTIFICATION heading; a first paragraph that holds only an image; a typed contents list with glued page numbers and with tabs; field labels ending in a colon; a signature block with underscores; a document with its own two section breaks and three footers. Existing tests must still pass (update expectations only where the old expectation was wrong, and explain each such change).
+
+PROCESS
+1. Run diagnose on the benchmark first and show me the quality section before changing anything.
+2. Fix one cause at a time (A, then B and so on), re-run diagnose after each, and commit after each group that passes the full suite.
+3. When all criteria pass, render the PDF and tell me the exact commands to open the Word file and the PDF so I can look at the cover, certification page, contents area and a chapter opening.
+4. Update docs/PROGRESS.md with the real results (pages before and after, blank pages, chapters) and commit.
