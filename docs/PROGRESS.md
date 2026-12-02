@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 6, table of contents and lists
-- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. Phase 4 was user-verified on December 1, 2026 (`pytest -q`: 156 passed, 0 failed) with a Word visual check of sample B. Phase 5 (cover page and title page) was user-verified on December 2, 2026 (`pytest -q`: 201 passed, 0 failed). Phase 6 (table of contents and lists) is implemented and statically reviewed; Python tests and LibreOffice output were not run in this workspace, so local verification remains. Phase 9 (export and API) is user-verified at commit `2c6e889` (`pytest -q`: 184 passed, 0 failed). A fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. Two API jobs with `outputs=both` returned DOCX and PDF in 18.84 and 5.86 seconds, showing persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local verification remains. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`.
+- **Current phase:** Phase 6, table of contents and lists; processing diagnostics
+- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. Phase 4 was user-verified on December 1, 2026 (`pytest -q`: 156 passed, 0 failed) with a Word visual check of sample B. Phase 5 (cover page and title page) was user-verified on December 2, 2026 (`pytest -q`: 201 passed, 0 failed). Phase 6 (table of contents and lists) is implemented and statically reviewed; Python tests and LibreOffice output were not run in this workspace, so local verification remains. Processing diagnostics, safe error references, and the `app.diagnose` command are implemented and statically reviewed; Python was not run in this workspace. Phase 9 (export and API) is user-verified at commit `2c6e889` (`pytest -q`: 184 passed, 0 failed). A fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. Two API jobs with `outputs=both` returned DOCX and PDF in 18.84 and 5.86 seconds, showing persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local verification remains. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`.
 - **Last updated:** 2026-12-02
-- **Last commit:** Build Word table of contents and caption lists
+- **Last commit:** Add private stage diagnostics and DOCX diagnosis command
 
 ## Phase checklist
 
@@ -24,6 +24,9 @@ The AI assistant updates this file at the end of every task and before stopping.
 - [ ] 10. Web interface (phone friendly)
 
 ## Done so far
+
+- Processing failures carry a stage and reference job ID in the friendly API error. Server-only logs record the stage, exception class, redacted message, sanitized full traceback, job ID, and upload size; DOCX text, upload filenames, and cover details are scrubbed. Formatting stages expose read, detect, format, front matter, sections, and PDF markers without changing formatting decisions: `app/diagnostics.py`, `app/pipeline.py`, `app/main.py`, `app/formatting/engine.py`, `app/export/pdf_export.py`.
+- `python -m app.diagnose <path-to-docx> --template general-academic` runs isolated read, detection, formatting, front matter, sections, and optional PDF checks in a temporary folder, prints per-stage timing and failures, and counts unusual Word constructs. Tests cover damaged input, a normal sample, redacted fake-stage failures, API references, and diagnosis summaries: `app/diagnose.py`, `tests/test_diagnose.py`, `tests/test_pipeline.py`, `tests/test_api.py`.
 
 - Phase 5 adds opt-in `cover_mode=generate` while keeping `keep` as the default. Template-driven cover and title-page lines live in `templates/general-academic.json`, with Pydantic validation in `app/template_loader.py`. `FrontMatterDetails` validates and normalizes user details; generated paragraphs use `Formatly Cover` and `Formatly Title Page` styles and can be rebuilt on repeat runs. Safe detected cover text is removed and listed in the report and warning; protected cover content is retained with a warning. Missing details omit and report affected lines. The engine CLI, pipeline, API form validation, privacy-safe field-name logging, API docs, template spec, and tests are updated.
 - Phase 5 deliberately does not generate certification, dedication, acknowledgements, contents/lists, reference formatting, equations/code, or a web interface. The general academic front matter defaults still need comparison with school guides.
@@ -66,6 +69,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
+- Processing diagnostics are implemented and statically reviewed. Python tests were not run in this workspace.
 - Phase 6 implementation is complete and statically reviewed. Python and LibreOffice were not run in this workspace; local verification remains.
 - Phase 9b implementation is complete and statically reviewed. Python and Docker were not run in this workspace, so run the verification commands below before deployment.
 
@@ -111,6 +115,8 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 - Activate environment: `.venv\Scripts\Activate.ps1`
 - Run tests: `.venv\Scripts\python.exe -m pytest -q`
+- Verify processing diagnostics: `.venv\Scripts\python.exe -m pytest -q tests/test_diagnose.py tests/test_pipeline.py tests/test_api.py` then `.venv\Scripts\python.exe -m pytest -q`
+- Diagnose a student document: `.venv\Scripts\python.exe -m app.diagnose "C:\path\to\student-document.docx" --template general-academic`
 - Verify Phase 6: `.venv\Scripts\python.exe -m pytest -q tests/test_toc.py` then `.venv\Scripts\python.exe -m pytest -q`
 - Format sample B for the Phase 6 Word/PDF review: `.venv\Scripts\python.exe -m app.formatting.engine "samples\messy\sample-b-fake-headings-bold-only.docx" --template general-academic --toc generate --output "storage\outputs\sample-b-phase6.docx"`; then open both outputs with `Start-Process "storage\outputs\sample-b-phase6.docx"` and `Start-Process "storage\outputs\sample-b-phase6-toc-preview.pdf"`.
 - Format a copy: `.venv\Scripts\python.exe -m app.formatting.engine "samples/messy/sample-b-fake-headings-bold-only.docx" --template general-academic`

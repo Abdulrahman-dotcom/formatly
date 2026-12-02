@@ -10,6 +10,8 @@ All errors use this shape:
 {"error":{"code":"unsupported_file","message":"Upload a valid .docx Word document."}}
 ```
 
+Processing failures also include a safe stage name and a reference job ID, for example `{"error":{"code":"processing_failed","message":"We could not format this document. Please check the file and try again.","stage":"sections","reference":"0123456789abcdef0123456789abcdef"}}`. The server log records the stage, exception class and sanitized message, full traceback, reference ID, and upload size. Document text, uploaded filenames, and entered cover details are redacted from these diagnostics.
+
 ## `GET /api/health`
 
 Returns service and PDF converter status.
@@ -93,6 +95,14 @@ The report includes `toc_generated`, `toc_entries`, `lists_generated`, `replaced
 With `cover_mode=generate`, `cover_generated` reports whether pages were built, `replaced_cover_lines` lists the exact original cover text removed, and `front_matter_omitted_lines` identifies template lines skipped because details were missing. Warnings include the removed text and missing details. If detected cover paragraphs contain protected Word content, the original cover is kept and no generated pages are inserted. Requests without `cover_mode` keep the existing content unchanged.
 
 Common validation statuses: missing file 422 (`missing_file`); unsupported extension, content type, or non-DOCX ZIP 415 (`unsupported_file`); empty upload 400 (`empty_file`); size limit exceeded 413 (`file_too_large`); unknown template 404 (`unknown_template`); unsupported outputs 422 (`unknown_outputs`); damaged DOCX 422 (`invalid_docx`).
+
+To run the local stage diagnostic without changing the source document:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.diagnose "C:\path\to\student-document.docx" --template general-academic
+```
+
+It reports timings and outcomes for reading, detection, formatting, front matter, section setup, and PDF export when LibreOffice is available. It prints the traceback for failed stages and counts images, tables, text boxes, content controls, comments, tracked changes, fields, section breaks, equations, and footnotes. Temporary outputs are removed when it finishes.
 
 To download files from PowerShell:
 

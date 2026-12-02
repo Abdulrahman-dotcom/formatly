@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+import logging
 import os
 from pathlib import Path
 import time
@@ -177,6 +178,45 @@ def test_validation_errors(client, monkeypatch):
     invalid_docx = upload(client, corrupted.getvalue())
     assert invalid_docx.status_code == 422 and invalid_docx.json()["error"]["code"] == "invalid_docx"
     assert "could not be opened" in invalid_docx.json()["error"]["message"]
+
+
+def test_corrupt_processing_error_has_safe_stage_reference_and_redacted_log(client, caplog):
+    secret = "StudentPrivateContentXYZ"
+    source = BytesIO(make_docx())
+    broken = BytesIO()
+    with ZipFile(source) as original, ZipFile(broken, "w") as changed:
+        for item in original.infolist():
+            data = original.read(item.filename)
+            if item.filename == "word/document.xml":
+                data = f"<root><w:t>{secret}".encode("utf-8")
+            changed.writestr(item, data)
+
+    with caplog.at_level(logging.ERROR, logger="formatly.api"):
+        response = upload(client, broken.getvalue())
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["stage"] == "read"
+    assert len(error["reference"]) == 32
+    assert "could not be opened" in error["message"]
+    assert "stage=read" in caplog.text and "exception_class=ValueError" in caplog.text
+    assert error["reference"] in caplog.text
+    assert secret not in caplog.text
+
+
+def test_processing_failed_response_includes_stage_and_reference(client, monkeypatch):
+    from app.pipeline import PipelineError
+
+    def fail(*args, **kwargs):
+        raise PipelineError("We could not format this document. Please check the file and try again.",
+                            stage="sections")
+
+    monkeypatch.setattr(main, "run_job", fail)
+    response = upload(client, data={"outputs": "docx"})
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["stage"] == "sections"
+    assert len(error["reference"]) == 32
+    assert "could not format" in error["message"]
 
 
 def test_opt_in_cover_generation_and_detail_length_validation(client):

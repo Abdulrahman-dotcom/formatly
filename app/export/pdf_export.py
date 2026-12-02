@@ -198,8 +198,16 @@ def _snapshot(return_code: int | None, timed_out: bool, stdout, stderr,
 def _log_diagnostics(label: str, diagnostics: PdfExportDiagnostics,
                      cause: BaseException | None = None) -> None:
     details = asdict(diagnostics)
+    # Full process output and arbitrary exception messages can contain uploaded
+    # filenames or snippets echoed by LibreOffice. Keep those in local CLI
+    # diagnostics, but omit them from server logs.
+    details["stdout_tail"] = []
+    details["stderr_tail"] = []
     details["cause_type"] = type(cause).__name__ if cause else None
-    details["cause_message"] = _safe_cause_message(cause)
+    details["cause_message"] = (_safe_cause_message(cause)
+                                if isinstance(cause, (OSError, subprocess.TimeoutExpired,
+                                                      subprocess.CalledProcessError))
+                                else ("Operation failed." if cause else None))
     logger.warning("%s: %r", label, details)
 
 
@@ -280,7 +288,8 @@ def export_pdf(docx_path: str | Path, job_folder: str | Path,
                         pages = pdf_page_count(target)
                     except OSError as exc:
                         pages = None
-                        logger.warning("PDF exists but page count could not be read: %s", exc)
+                        logger.warning("PDF exists but page count could not be read: %s",
+                                       exc.strerror or type(exc).__name__)
                     if pages == 0:
                         pages = None
                         logger.warning("PDF exists but page count was not detected.")
@@ -319,7 +328,8 @@ def export_pdf(docx_path: str | Path, job_folder: str | Path,
                 try:
                     target.unlink()
                 except OSError as exc:
-                    logger.warning("Could not remove partial PDF before retry: %s", exc)
+                    logger.warning("Could not remove partial PDF before retry: %s",
+                                   exc.strerror or type(exc).__name__)
             removed = _remove_profile(profile)
             if attempt < attempts_allowed:
                 try:

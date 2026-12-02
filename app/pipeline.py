@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+import logging
 import time
 
 from app.export.docx_export import export_docx
@@ -11,6 +12,7 @@ from app.formatting.engine import format_document
 from app.formatting.front_matter import FrontMatterDetails
 from app.template_loader import TemplateLoadError, load_template
 from app.formatting.toc import PdfTextProvider
+from app.diagnostics import log_job_exception
 
 
 @dataclass
@@ -26,6 +28,10 @@ class JobResult:
 
 class PipelineError(ValueError):
     """A friendly pipeline input or formatting error."""
+
+    def __init__(self, message: str, *, stage: str = "format"):
+        super().__init__(message)
+        self.stage = stage
 
 
 def normalize_outputs(outputs) -> list[str]:
@@ -75,25 +81,37 @@ def _report(structure, formatted) -> dict:
 def run_job(input_path: str | Path, template_id: str,
             outputs, *, original_name: str | None = None, cover_mode: str = "keep",
             details: FrontMatterDetails | None = None, toc_mode: str = "generate",
-            toc_pdf_text_provider: PdfTextProvider | None = None) -> JobResult:
+            toc_pdf_text_provider: PdfTextProvider | None = None,
+            job_id: str | None = None, file_size: int | None = None) -> JobResult:
     source = Path(input_path)
     started = time.perf_counter()
-    requested = normalize_outputs(outputs)
+    current_stage = "format"
+    actual_job_id = job_id or "direct-run"
     try:
+        actual_size = file_size if file_size is not None else source.stat().st_size
+    except OSError:
+        actual_size = file_size or 0
+
+    def mark_stage(stage: str) -> None:
+        nonlocal current_stage
+        current_stage = stage
+
+    try:
+        requested = normalize_outputs(outputs)
         load_template(template_id)
-    except (TemplateLoadError, ValueError, OSError) as exc:
-        raise PipelineError(str(exc)) from exc
-    folder = source.parent
-    temporary_output = folder / "formatted-work.docx"
-    try:
+        folder = source.parent
+        temporary_output = folder / "formatted-work.docx"
         formatted = format_document(source, template_id, temporary_output,
                                    cover_mode=cover_mode, details=details, toc_mode=toc_mode,
-                                   toc_pdf_text_provider=toc_pdf_text_provider)
+                                   toc_pdf_text_provider=toc_pdf_text_provider,
+                                   stage_callback=mark_stage)
+        current_stage = "format"
         output_docx = export_docx(formatted.output_path, folder, original_name or source.name)
         warnings = list(formatted.warnings)
         pdf_path = None
         page_count = None
         if "pdf" in requested:
+            current_stage = "pdf"
             if formatted.toc_pdf_path is not None and formatted.toc_pdf_path.is_file():
                 pdf_path = output_docx.with_suffix(".pdf")
                 import shutil
@@ -103,9 +121,12 @@ def run_job(input_path: str | Path, template_id: str,
                 try:
                     pdf_path, page_count = export_pdf(output_docx, folder)
                 except PdfExportError as exc:
-                    import logging
-                    logging.getLogger("formatly.pipeline").error(
-                        "PDF export failed; diagnostic details: %r", exc.diagnostic_dict())
+                    log_job_exception(logging.getLogger("formatly.pipeline"), stage="pdf",
+                                      job_id=actual_job_id, file_size=actual_size,
+                                      path=output_docx, exc=exc,
+                                      sensitive_values=([original_name or "",
+                                                         Path(original_name).name if original_name else "",
+                                                         Path(original_name).stem if original_name else ""]))
                     warnings.append(str(exc))
         report = _report(formatted.structure, formatted)
         report["warnings"] = warnings
@@ -114,14 +135,19 @@ def run_job(input_path: str | Path, template_id: str,
         elapsed = round(time.perf_counter() - started, 3)
         report["timing_seconds"] = elapsed
         return JobResult(output_docx, pdf_path, report, warnings, requested, page_count, elapsed)
-    except (ValueError, OSError, TemplateLoadError) as exc:
-        if isinstance(exc, PipelineError):
-            raise
-        raise PipelineError(str(exc)) from exc
     except Exception as exc:
-        import logging
-        logging.getLogger("formatly.pipeline").exception("Formatting pipeline failed")
-        raise PipelineError("The document could not be formatted. Please check the file and try again.") from exc
+        log_job_exception(logging.getLogger("formatly.pipeline"), stage=current_stage,
+                          job_id=actual_job_id, file_size=actual_size,
+                          path=source, exc=exc,
+                          sensitive_values=([*(details.model_dump().values() if details else ()),
+                                             original_name or "",
+                                             Path(original_name).name if original_name else "",
+                                             Path(original_name).stem if original_name else ""]))
+        if isinstance(exc, (ValueError, OSError, TemplateLoadError)):
+            raise PipelineError(str(exc), stage=current_stage) from exc
+        raise PipelineError("The document could not be formatted. Please check the file and try again.",
+                            stage=current_stage) from exc
     finally:
-        temporary_output.unlink(missing_ok=True)
-        temporary_output.with_name(f"{temporary_output.stem}-toc-preview.pdf").unlink(missing_ok=True)
+        if "temporary_output" in locals():
+            temporary_output.unlink(missing_ok=True)
+            temporary_output.with_name(f"{temporary_output.stem}-toc-preview.pdf").unlink(missing_ok=True)

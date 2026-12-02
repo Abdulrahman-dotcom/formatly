@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 
 import pytest
+from docx import Document
 
 from app.pipeline import PipelineError, run_job
 
@@ -32,8 +34,36 @@ def test_pipeline_rejects_unknown_template(tmp_path):
         run_job(source, "missing-template", ["docx"])
 
 
-def test_pipeline_rejects_corrupted_document(tmp_path):
+def test_pipeline_rejects_corrupted_document_and_logs_read_stage(tmp_path, caplog):
     source = tmp_path / "broken.docx"
     source.write_bytes(b"not a word file")
-    with pytest.raises(PipelineError, match="could not be opened"):
-        run_job(source, "general-academic", ["docx"], toc_mode="keep")
+    with caplog.at_level(logging.ERROR, logger="formatly.pipeline"):
+        with pytest.raises(PipelineError, match="could not be opened"):
+            run_job(source, "general-academic", ["docx"], toc_mode="keep")
+    assert "stage=read" in caplog.text
+    assert "exception_class=ValueError" in caplog.text
+    assert "file_size=15" in caplog.text
+    assert "Traceback (most recent call last)" in caplog.text
+
+
+def test_pipeline_fake_stage_logs_traceback_without_document_text(tmp_path, monkeypatch, caplog):
+    source = tmp_path / "private.docx"
+    document_text = "StudentPrivateContentXYZ"
+    document = Document()
+    document.add_paragraph(document_text)
+    document.save(source)
+
+    def fail_at_sections(*args, stage_callback=None, **kwargs):
+        stage_callback("sections")
+        raise RuntimeError(document_text)
+
+    monkeypatch.setattr("app.pipeline.format_document", fail_at_sections)
+    with caplog.at_level(logging.ERROR, logger="formatly.pipeline"):
+        with pytest.raises(PipelineError):
+            run_job(source, "general-academic", ["docx"], toc_mode="keep")
+    assert "stage=sections" in caplog.text
+    assert "exception_class=RuntimeError" in caplog.text
+    assert "job_id=direct-run" in caplog.text
+    assert f"file_size={source.stat().st_size}" in caplog.text
+    assert "StudentPrivateContentXYZ" not in caplog.text
+    assert "[document text]" in caplog.text

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import sys
 import tempfile
+from typing import Callable
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -390,20 +391,25 @@ def _caption_location_warnings(document, structure: DocumentStructure, warnings:
 def format_document(input_path: str | Path, template_id: str,
                     output_path: str | Path | None = None, *, cover_mode: str = "keep",
                     details: FrontMatterDetails | None = None, toc_mode: str = "generate",
-                    toc_pdf_text_provider: PdfTextProvider | None = None) -> FormatResult:
+                    toc_pdf_text_provider: PdfTextProvider | None = None,
+                    stage_callback: Callable[[str], None] | None = None) -> FormatResult:
     """Format a new copy of a DOCX, leaving its input file untouched."""
+    mark_stage = stage_callback or (lambda _stage: None)
     source = Path(input_path)
+    mark_stage("read")
     if source.suffix.casefold() != ".docx":
         raise ValueError("Please choose a .docx Word document.")
     if not source.is_file():
         raise FileNotFoundError(f"File not found: {source}")
     if source.stat().st_size == 0:
         raise ValueError("The .docx file is empty (0 bytes).")
+    mark_stage("format")
     template = load_template(template_id)
     if cover_mode not in {"keep", "generate"}:
         raise ValueError("cover_mode must be 'keep' or 'generate'.")
     if toc_mode not in {"keep", "generate"}:
         raise ValueError("toc_mode must be 'keep' or 'generate'.")
+    mark_stage("read")
     try:
         document = Document(str(source))
     except Exception as exc:
@@ -424,10 +430,12 @@ def format_document(input_path: str | Path, template_id: str,
             analysis_path = Path(temporary.name)
         try:
             document.save(str(analysis_path))
+            mark_stage("detect")
             structure = detect_structure(analysis_path)
         finally:
             analysis_path.unlink(missing_ok=True)
     else:
+        mark_stage("detect")
         structure = detect_structure(source)
     warnings: list[str] = []
     counts = FormatCounts(
@@ -436,6 +444,7 @@ def format_document(input_path: str | Path, template_id: str,
         headings_level_3=sum(h.level == 3 for h in structure.headings),
         captions=len(structure.captions),
     )
+    mark_stage("format")
     apply_template_styles(document, template)
     _set_compatibility_mode(document)
     blocks = list(_body_children(document))
@@ -570,6 +579,7 @@ def format_document(input_path: str | Path, template_id: str,
     replaced_cover_lines: list[str] = []
     omitted_lines: list[str] = []
     if cover_mode == "generate":
+        mark_stage("front_matter")
         front_result = build_front_matter(document, template, details, structure)
         warnings.extend(front_result.warnings)
         counts.cover_generated = front_result.generated
@@ -614,12 +624,15 @@ def format_document(input_path: str | Path, template_id: str,
         )
         section_paragraphs = dict(paragraphs)
         section_paragraphs[-1] = contents_result.first_generated_heading
+    mark_stage("sections")
     section_result = apply_document_sections(document, section_structure, template,
                                              section_paragraphs, warnings)
     counts.sections_created = section_result.sections_created
     counts.section_numbering = section_result.section_numbering
+    mark_stage("format")
     destination.parent.mkdir(parents=True, exist_ok=True)
     if toc_mode == "generate" and contents_result.field_pages:
+        mark_stage("pdf")
         status, toc_pdf_path, toc_pdf_page_count, toc_warnings = finalize_page_numbers(
             document, contents_result, template, destination,
             pdf_text_provider=toc_pdf_text_provider,
@@ -628,6 +641,7 @@ def format_document(input_path: str | Path, template_id: str,
         warnings.extend(toc_warnings)
     else:
         counts.toc_page_numbers = "off"
+    mark_stage("format")
     document.save(str(destination))
     return FormatResult(destination, counts, warnings, replaced_cover_lines, omitted_lines,
                         replaced_toc_lines, toc_pdf_path, toc_pdf_page_count, structure)

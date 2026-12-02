@@ -25,6 +25,7 @@ from app.export.pdf_export import find_soffice
 from app.jobs import (cleanup_all_jobs, cleanup_expired_jobs, create_job, delete_job, display_filename,
                       job_folder, public_result, write_result)
 from app.pipeline import PipelineError, normalize_outputs, run_job
+from app.diagnostics import log_job_exception
 from app.formatting.front_matter import FrontMatterDetails
 from pydantic import ValidationError
 from app.template_loader import TemplateLoadError, list_templates, load_template
@@ -49,8 +50,14 @@ def _memory_snapshot() -> dict[str, float | None]:
     return snapshot
 
 
-def _error(code: str, message: str, status: int) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+def _error(code: str, message: str, status: int, *, stage: str | None = None,
+           reference: str | None = None) -> JSONResponse:
+    error = {"code": code, "message": message}
+    if stage is not None:
+        error["stage"] = stage
+    if reference is not None:
+        error["reference"] = reference
+    return JSONResponse(status_code=status, content={"error": error})
 
 
 async def _cleanup_loop():
@@ -218,15 +225,28 @@ async def create_job_endpoint(
             requested = normalize_outputs(outputs)
         except PipelineError as exc:
             return _error("unknown_outputs", str(exc), 422)
+        job_id, folder = create_job()
         try:
             read_document(temp_path)
-        except (ValueError, OSError):
-            return _error("invalid_docx", "This file could not be opened as a Word document. It may be empty, damaged, or password-protected.", 422)
-
-        job_id, folder = create_job()
+        except Exception as exc:
+            log_job_exception(logger, stage="read", job_id=job_id, file_size=size,
+                              path=temp_path, exc=exc)
+            delete_job(job_id)
+            return _error(
+                "invalid_docx",
+                "This file could not be opened as a Word document. It may be empty, damaged, or password-protected.",
+                422, stage="read", reference=job_id,
+            )
         original_name = safe_display_name(file.filename or "document.docx")
         input_path = folder / "input.docx"
-        shutil.move(str(temp_path), str(input_path))
+        try:
+            shutil.move(str(temp_path), str(input_path))
+        except Exception as exc:
+            log_job_exception(logger, stage="read", job_id=job_id, file_size=size,
+                              path=temp_path, exc=exc, sensitive_values=(original_name,))
+            delete_job(job_id)
+            return _error("processing_failed", "We could not format this document. Please check the file and try again.", 500,
+                          stage="read", reference=job_id)
         temp_path = None
         semaphore = getattr(app.state, "job_semaphore", None)
         if semaphore is None:
@@ -236,34 +256,43 @@ async def create_job_endpoint(
                 result = await run_in_threadpool(run_job, input_path, template_id, requested,
                                                  original_name=original_name, cover_mode=cover_mode,
                                                  details=details if cover_mode == "generate" else None,
-                                                 toc_mode=toc_mode)
+                                                 toc_mode=toc_mode, job_id=job_id, file_size=size)
         except PipelineError as exc:
-            logger.warning("Document processing failed for job %s: %s", job_id, exc)
             delete_job(job_id)
-            message = (str(exc) if "open in another program" in str(exc)
-                       else "We could not format this document. Please check the file and try again.")
-            return _error("processing_failed", message, 422)
-        except Exception:
-            logger.exception("Document processing failed for job %s", job_id)
+            message = "We could not format this document. Please check the file and try again."
+            return _error("processing_failed", message, 422,
+                          stage=getattr(exc, "stage", "format"), reference=job_id)
+        except Exception as exc:
+            log_job_exception(logger, stage="format", job_id=job_id, file_size=size,
+                              path=input_path, exc=exc)
             delete_job(job_id)
-            return _error("processing_failed", "We could not format this document. Please check the file and try again.", 500)
+            return _error("processing_failed", "We could not format this document. Please check the file and try again.", 500,
+                          stage="format", reference=job_id)
 
-        record = {
-            "original_name": original_name,
-            "template_id": template_id,
-            "outputs": requested,
-            "status": "done",
-            "report": result.report,
-            "downloads": {},
-        }
-        if "docx" in requested or ("pdf" in requested and not result.pdf_path):
-            record["downloads"]["docx"] = f"/api/jobs/{job_id}/download/docx"
-        if result.pdf_path and result.pdf_path.is_file():
-            record["downloads"]["pdf"] = f"/api/jobs/{job_id}/download/pdf"
-        record["id"] = job_id
-        record["job_id"] = job_id
-        write_result(job_id, record)
-        return JSONResponse(status_code=201, content=record)
+        try:
+            record = {
+                "original_name": original_name,
+                "template_id": template_id,
+                "outputs": requested,
+                "status": "done",
+                "report": result.report,
+                "downloads": {},
+            }
+            if "docx" in requested or ("pdf" in requested and not result.pdf_path):
+                record["downloads"]["docx"] = f"/api/jobs/{job_id}/download/docx"
+            if result.pdf_path and result.pdf_path.is_file():
+                record["downloads"]["pdf"] = f"/api/jobs/{job_id}/download/pdf"
+            record["id"] = job_id
+            record["job_id"] = job_id
+            write_result(job_id, record)
+            return JSONResponse(status_code=201, content=record)
+        except Exception as exc:
+            log_job_exception(logger, stage="format", job_id=job_id, file_size=size,
+                              path=input_path, exc=exc,
+                              sensitive_values=(original_name,))
+            delete_job(job_id)
+            return _error("processing_failed", "We could not format this document. Please check the file and try again.", 500,
+                          stage="format", reference=job_id)
     finally:
         await file.close()
         if temp_path is not None:
