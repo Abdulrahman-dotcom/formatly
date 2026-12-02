@@ -15,18 +15,22 @@ from docx.text.paragraph import Paragraph
 
 def _paragraph_facts(paragraph: Paragraph, position: int, *, in_table: bool = False) -> dict[str, Any]:
     text = paragraph.text.strip()
+    try:
+        style = paragraph.style
+    except KeyError:
+        style = None
     sizes = [run.font.size.pt for run in paragraph.runs if run.text.strip() and run.font.size]
-    if not sizes and paragraph.style and paragraph.style.font.size:
-        sizes = [paragraph.style.font.size.pt]
+    if not sizes and style and style.font.size:
+        sizes = [style.font.size.pt]
     direct_bold = [run.bold for run in paragraph.runs if run.text.strip()]
     direct_italic = [run.italic for run in paragraph.runs if run.text.strip()]
     try:
         alignment = paragraph.alignment.name.lower() if paragraph.alignment is not None else None
     except AttributeError:
         alignment = str(paragraph.alignment) if paragraph.alignment is not None else None
-    style = paragraph.style.name if paragraph.style else "Normal"
+    style_name = style.name if style else "Normal"
     return {
-        "kind": "paragraph", "text": text, "style_name": style,
+        "kind": "paragraph", "text": text, "style_name": style_name,
         "bold": bool(direct_bold) and all(direct_bold),
         "italic": bool(direct_italic) and all(direct_italic),
         "font_size": max(sizes) if sizes else None, "alignment": alignment,

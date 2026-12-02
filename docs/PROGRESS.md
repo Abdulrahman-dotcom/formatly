@@ -4,10 +4,10 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Current status
 
-- **Current phase:** Phase 6, table of contents and lists; processing diagnostics
-- **Status:** Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. Phase 4 was user-verified on December 1, 2026 (`pytest -q`: 156 passed, 0 failed) with a Word visual check of sample B. Phase 5 (cover page and title page) was user-verified on December 2, 2026 (`pytest -q`: 201 passed, 0 failed). Phase 6 (table of contents and lists) is implemented and statically reviewed; Python tests and LibreOffice output were not run in this workspace, so local verification remains. Processing diagnostics, safe error references, and the `app.diagnose` command are implemented and statically reviewed; Python was not run in this workspace. Phase 9 (export and API) is user-verified at commit `2c6e889` (`pytest -q`: 184 passed, 0 failed). A fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. Two API jobs with `outputs=both` returned DOCX and PDF in 18.84 and 5.86 seconds, showing persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. Python and Docker were not run in this workspace; local verification remains. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`.
+- **Current phase:** Real-world document hardening (Part A complete; Part B in progress)
+- **Status:** Part A now creates and safely resolves missing built-in/custom styles, and the real-world student DOCX formats successfully. Its new tests and direct formatter verification passed. Full suite on 2026-12-02: 213 passed, 11 failed; remaining failures are in API temp-file cleanup, sample heading counts, and Phase 6 TOC assertions, and are recorded under Known issues. Part B stage-error wrapping and diagnostic reporting are under runtime verification. Phases 3, 3b (redundant page break removal), and 4 (sections and page numbering) are closed. Phase 4 was user-verified on December 1, 2026 (`pytest -q`: 156 passed, 0 failed) with a Word visual check of sample B. Phase 5 (cover page and title page) was user-verified on December 2, 2026 (`pytest -q`: 201 passed, 0 failed). Phase 6 (table of contents and lists) is implemented; its tests currently have failures listed below. Phase 9 (export and API) is user-verified at commit `2c6e889` (`pytest -q`: 184 passed, 0 failed). A fresh-profile diagnostic converted formatted sample B to a 172,462-byte, 15-page PDF in 27 seconds. Two API jobs with `outputs=both` returned DOCX and PDF in 18.84 and 5.86 seconds, showing persistent LibreOffice profile reuse. LibreOffice is at `C:\Program Files\LibreOffice\program\soffice.exe`, configured through `SOFFICE_PATH`. Phase 9b is implemented and statically reviewed: Docker packaging, Render free Blueprint, deployment guide, API hosting adjustments, and smoke test are present. The project is pushed to the public GitHub repository `https://github.com/Abdulrahman-dotcom/formatly`, branch `master`.
 - **Last updated:** 2026-12-02
-- **Last commit:** Add private stage diagnostics and DOCX diagnosis command
+- **Last commit:** Part A of real-world document hardening (commit to follow)
 
 ## Phase checklist
 
@@ -25,6 +25,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Done so far
 
+- Real-world hardening Part A adds `ensure_style` with Word-compatible built-in IDs, template-based Heading 1–3 styles, safe paragraph-style reads, and formatting support for missing, latent-only, or undefined styles. New tests cover sparse styles, API formatting, style inheritance/theme cleanup, detector counts and text preservation. `format_document` succeeds on `samples/messy/Olanrewaju Fatiah report_072924.docx`; it detects 81 headings and 19 chapters. Its comparison output is `storage/outputs/real-world-hardening-formatted.docx` (ignored by Git). The installed `python-docx` maps added names `Heading 1`, `Heading 2`, `Heading 3`, and `Caption` to style IDs `Heading1`, `Heading2`, `Heading3`, and `Caption`.
 - Processing failures carry a stage and reference job ID in the friendly API error. Server-only logs record the stage, exception class, redacted message, sanitized full traceback, job ID, and upload size; DOCX text, upload filenames, and cover details are scrubbed. Formatting stages expose read, detect, format, front matter, sections, and PDF markers without changing formatting decisions: `app/diagnostics.py`, `app/pipeline.py`, `app/main.py`, `app/formatting/engine.py`, `app/export/pdf_export.py`.
 - `python -m app.diagnose <path-to-docx> --template general-academic` runs isolated read, detection, formatting, front matter, sections, and optional PDF checks in a temporary folder, prints per-stage timing and failures, and counts unusual Word constructs. Tests cover damaged input, a normal sample, redacted fake-stage failures, API references, and diagnosis summaries: `app/diagnose.py`, `tests/test_diagnose.py`, `tests/test_pipeline.py`, `tests/test_api.py`.
 
@@ -69,15 +70,15 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## In progress
 
-- Processing diagnostics are implemented and statically reviewed. Python tests were not run in this workspace.
+- Part A is complete and committed separately. Part B is being verified: stage failures must be wrapped with safe stage/reference data, logs must remain private, and diagnose must count missing built-in styles.
 - Phase 6 implementation is complete and statically reviewed. Python and LibreOffice were not run in this workspace; local verification remains.
 - Phase 9b implementation is complete and statically reviewed. Python and Docker were not run in this workspace, so run the verification commands below before deployment.
 
 ## Next steps
 
-- Phase 7 task 1: inspect reference paragraphs and flag entries that do not match the selected APA pattern without rewriting them.
-- Phase 7 task 2: add template-driven APA validation settings and report fields, with clear warnings for uncertain matches.
-- Phase 7 task 3: add focused tests and documentation, then verify the checks on the sample documents.
+- Finish Part B stage wrappers and safe API error references, retaining the existing public error shapes.
+- Add diagnose counts for missing built-in styles and verify corrupt, normal, and injected-stage-failure cases.
+- Run the full suite, record the result, commit Part B separately, and do not begin another phase.
 
 ## Decisions made
 
@@ -104,6 +105,7 @@ The AI assistant updates this file at the end of every task and before stopping.
 
 ## Known issues
 
+- Full suite on 2026-12-02 after Part A: 213 passed, 11 failed. One failure is a Windows `PermissionError` while deleting an invalid upload that is still open; four formatting sample cases fail expected Heading 1 counts; six TOC/sample/PDF assertions fail. The new Part A regression file passes all 7 tests. The API cleanup failure is being addressed in Part B; Phase 6 failures are outside this hardening task.
 - Phase 4 tests and the full regression suite were verified by the user on 2026-12-01: `pytest -q` reported 156 passed, 0 failed.
 - Word rendering of sample B section boundaries and page fields was inspected by the user on 2026-12-01: no cover number, front matter i–iii, Chapter One starts at 1, and no blank pages.
 - The template loader previously rejected `lower-letter` and `upper-letter` page-number formats even though Phase 4 requires Word lowerLetter/upperLetter formats; those enum values are now accepted.

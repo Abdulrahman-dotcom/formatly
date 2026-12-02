@@ -6,11 +6,12 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
+
+from app.formatting.styles import ensure_style, safe_paragraph_style
 
 
 _DETAIL_FIELDS = ("title", "author", "matric_number", "department", "faculty",
@@ -80,9 +81,7 @@ def _unsafe_paragraph(paragraph) -> bool:
 def _ensure_styles(document, template) -> None:
     for name, first_line in (("Formatly Cover", template.front_matter.cover.lines[0] if template.front_matter.cover.lines else None),
                              ("Formatly Title Page", template.front_matter.title_page.lines[0] if template.front_matter.title_page.lines else None)):
-        styles = document.styles
-        style = styles[name] if name in styles else styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
-        style.base_style = styles["Normal"]
+        style = ensure_style(document, name)
         if first_line is not None:
             style.font.name = template.body.font_name
             style.font.size = Pt(first_line.font_size_pt)
@@ -99,7 +98,7 @@ def _body_paragraphs(document):
 
 def _remove_existing_generated(document) -> None:
     for paragraph in _body_paragraphs(document):
-        if paragraph.style and paragraph.style.name in {"Formatly Cover", "Formatly Title Page"}:
+        if safe_paragraph_style(paragraph).name in {"Formatly Cover", "Formatly Title Page"}:
             paragraph._p.getparent().remove(paragraph._p)
 
 
@@ -128,7 +127,7 @@ def _build_page(document, settings, style_name: str, values, *, page_break_befor
             continue
         element = OxmlElement("w:p")
         paragraph = Paragraph(element, document._body)
-        paragraph.style = style_name
+        paragraph.style = ensure_style(document, style_name)
         paragraph.alignment = _ALIGNMENTS[line.alignment]
         paragraph.paragraph_format.space_before = Pt(line.space_before_pt)
         paragraph.paragraph_format.space_after = Pt(line.space_after_pt)
@@ -152,7 +151,7 @@ def build_front_matter(document, template, details: FrontMatterDetails | None,
     result = FrontMatterResult()
     _ensure_styles(document, template)
     had_generated_pages = any(
-        paragraph.style and paragraph.style.name in {"Formatly Cover", "Formatly Title Page"}
+        safe_paragraph_style(paragraph).name in {"Formatly Cover", "Formatly Title Page"}
         for paragraph in _body_paragraphs(document)
     )
     _remove_existing_generated(document)

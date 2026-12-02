@@ -21,6 +21,51 @@ _PAPER_MM = {
     "A4": (210, 297), "A3": (297, 420), "A5": (148, 210),
     "Letter": (215.9, 279.4), "Legal": (215.9, 355.6),
 }
+_STYLE_PRIORITIES = {
+    "Heading 1": 9,
+    "Heading 2": 10,
+    "Heading 3": 11,
+    "Caption": 35,
+}
+
+
+def ensure_style(document, name: str, style_type=WD_STYLE_TYPE.PARAGRAPH,
+                 base: str | None = "Normal", next_style: str | None = None,
+                 outline_level: int | None = None):
+    """Return a style by name, creating missing styles with Word-compatible IDs."""
+    styles = document.styles
+    try:
+        style = styles[name]
+    except KeyError:
+        style = styles.add_style(name, style_type)
+    if style.type != style_type:
+        raise ValueError(f"Word style '{name}' is not of the expected type.")
+
+    if base is not None and name != base:
+        style.base_style = ensure_style(document, base, style_type)
+    if next_style is not None:
+        style.next_paragraph_style = ensure_style(document, next_style, style_type)
+    if style_type == WD_STYLE_TYPE.PARAGRAPH:
+        style.quick_style = True
+        style.priority = _STYLE_PRIORITIES.get(name, style.priority)
+    if outline_level is not None:
+        if not 0 <= outline_level <= 8:
+            raise ValueError("outline_level must be between 0 and 8.")
+        ppr = style._element.get_or_add_pPr()
+        outline = ppr.find(qn("w:outlineLvl"))
+        if outline is None:
+            outline = OxmlElement("w:outlineLvl")
+            ppr.append(outline)
+        outline.set(qn("w:val"), str(outline_level))
+    return style
+
+
+def safe_paragraph_style(paragraph):
+    """Return a paragraph style, falling back safely for undefined style IDs."""
+    try:
+        return paragraph.style
+    except KeyError:
+        return ensure_style(paragraph.part, "Normal", base=None)
 
 
 def set_run_font_name(run, font_name: str) -> None:
@@ -140,17 +185,19 @@ def apply_template_styles(document, template: Template) -> None:
     configure_page(document, template)
     styles = document.styles
     _configure_doc_defaults(styles, template.body.font_name)
-    normal = styles["Normal"]
+    normal = ensure_style(document, "Normal", base=None)
     _set_style_font(normal, name=template.body.font_name, size=template.body.font_size_pt)
     normal.paragraph_format.alignment = _ALIGNMENTS[template.body.alignment]
     normal.paragraph_format.line_spacing = template.body.line_spacing
     normal.paragraph_format.space_after = Pt(template.body.space_after_pt)
     normal.paragraph_format.first_line_indent = Mm(template.body.first_line_indent_cm * 10)
 
-    for level, style_name in ((template.headings.level_1, "Heading 1"),
-                              (template.headings.level_2, "Heading 2"),
-                              (template.headings.level_3, "Heading 3")):
-        style = styles[style_name]
+    for outline_level, level, style_name in (
+            (0, template.headings.level_1, "Heading 1"),
+            (1, template.headings.level_2, "Heading 2"),
+            (2, template.headings.level_3, "Heading 3")):
+        style = ensure_style(document, style_name, base="Normal",
+                             next_style="Normal", outline_level=outline_level)
         _set_style_font(style, name=level.font_name, size=level.font_size_pt,
                         bold=level.bold, italic=level.italic, all_caps=level.all_caps)
         style.paragraph_format.alignment = _ALIGNMENTS[level.alignment]
@@ -162,7 +209,7 @@ def apply_template_styles(document, template: Template) -> None:
         style.paragraph_format.keep_together = True
         _set_style_color(style, black=True)
 
-    caption = styles["Caption"]
+    caption = ensure_style(document, "Caption", base="Normal")
     if caption.type != WD_STYLE_TYPE.PARAGRAPH:
         raise ValueError("Word Caption style is not a paragraph style.")
     _set_style_font(caption, name=template.body.font_name,
@@ -176,10 +223,11 @@ def apply_template_styles(document, template: Template) -> None:
 
     # Preserve the other built-in styles' existing size and emphasis settings,
     # but remove theme font/color choices when the source document uses them.
-    used_style_ids = {paragraph.style.style_id for paragraph in _iter_document_paragraphs(document)}
+    used_style_ids = {safe_paragraph_style(paragraph).style_id
+                      for paragraph in _iter_document_paragraphs(document)}
     for style_name in ("Title", "Subtitle", *(f"Heading {level}" for level in range(4, 10))):
-        if styles[style_name].style_id in used_style_ids:
-            style = styles[style_name]
+        style = ensure_style(document, style_name, base=None)
+        if style.style_id in used_style_ids:
             _set_style_font_families(style, template.body.font_name)
             _set_style_color(style, black=True)
 
@@ -187,11 +235,10 @@ def apply_template_styles(document, template: Template) -> None:
                               ("Formatly Table Caption", "Caption"),
                               ("Formatly Front Heading", "Heading 1"),
                               ("Formatly TOC", "Normal")):
-        style = styles[name] if name in styles else styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
-        style.base_style = styles[parent_name]
-    front_heading = styles["Formatly Front Heading"]
+        ensure_style(document, name, base=parent_name)
+    front_heading = ensure_style(document, "Formatly Front Heading")
     front_heading.paragraph_format.page_break_before = template.headings.level_1.page_break_before
-    toc_style = styles["Formatly TOC"]
+    toc_style = ensure_style(document, "Formatly TOC")
     _set_style_font(toc_style, name=template.body.font_name,
                     size=template.table_of_contents.entry_font_size_pt)
     toc_style.paragraph_format.line_spacing = template.table_of_contents.entry_line_spacing

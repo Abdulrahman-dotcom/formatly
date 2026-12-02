@@ -22,7 +22,8 @@ from docx.text.run import Run
 from app.analysis.heading_detector import detect_structure
 from app.analysis.reader import read_document
 from app.analysis.structure import DocumentStructure
-from app.formatting.styles import apply_template_styles, set_run_font_name
+from app.formatting.styles import (apply_template_styles, ensure_style, safe_paragraph_style,
+                                   set_run_font_name)
 from app.formatting.sections import apply_document_sections
 from app.formatting.front_matter import FrontMatterDetails, build_front_matter
 from app.formatting.toc import (ContentsBuildResult, PdfTextProvider, finalize_page_numbers,
@@ -134,12 +135,12 @@ def _is_list_paragraph(paragraph: Paragraph) -> bool:
     ppr = paragraph._p.pPr
     if ppr is not None and ppr.numPr is not None:
         return True
-    style_name = paragraph.style.name.casefold() if paragraph.style else ""
+    style_name = safe_paragraph_style(paragraph).name.casefold()
     return style_name.startswith(("list", "bullet", "number"))
 
 
 def _set_style(paragraph: Paragraph, style_name: str) -> None:
-    paragraph.style = style_name
+    paragraph.style = ensure_style(paragraph.part, style_name)
 
 
 def _body_children(document):
@@ -234,7 +235,7 @@ def _next_content_is_page_start_heading(blocks, block_index: int) -> bool:
             return False
         if _paragraph_is_empty_gap(value):
             continue
-        style = value.style
+        style = safe_paragraph_style(value)
         return (style.name == "Heading 1"
                 and style.paragraph_format.page_break_before is True)
     return False
@@ -491,7 +492,7 @@ def format_document(input_path: str | Path, template_id: str,
             paragraphs.pop(heading.positions[1], None)
 
     for pos, paragraph in list(paragraphs.items()):
-        if toc_mode == "keep" and paragraph.style and paragraph.style.name == "Formatly TOC":
+        if toc_mode == "keep" and safe_paragraph_style(paragraph).name == "Formatly TOC":
             continue
         if not paragraph.text.strip():
             if not _has_unsupported_content(paragraph):
@@ -532,8 +533,8 @@ def format_document(input_path: str | Path, template_id: str,
             run_cleanup.append((paragraph, True))
             continue
         if pos in front_back:
-            if (toc_mode == "keep" and paragraph.style
-                    and paragraph.style.name == "Formatly Front Heading"):
+            if (toc_mode == "keep"
+                    and safe_paragraph_style(paragraph).name == "Formatly Front Heading"):
                 continue
             is_front_heading = pos in {item.position for item in structure.front_matter}
             if is_front_heading and toc_mode == "generate" and not template.table_of_contents.include_front_matter:
@@ -555,7 +556,7 @@ def format_document(input_path: str | Path, template_id: str,
             _set_font_on_paragraph(paragraph, template.body.font_name)
             continue
         list_paragraph = _is_list_paragraph(paragraph)
-        if not list_paragraph or paragraph.style.name.casefold() == "normal":
+        if not list_paragraph or safe_paragraph_style(paragraph).name.casefold() == "normal":
             _set_style(paragraph, "Normal")
         if list_paragraph:
             # Preserve list indentation and numbering while applying body rhythm.

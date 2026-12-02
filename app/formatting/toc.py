@@ -15,6 +15,7 @@ from docx.shared import Cm, Pt
 from docx.text.paragraph import Paragraph
 
 from app.analysis.structure import DocumentStructure, Heading, Section
+from app.formatting.styles import ensure_style, safe_paragraph_style
 
 
 _PAGE_KIND = {
@@ -143,7 +144,7 @@ def _target_front_section(section: Section) -> str | None:
 def _make_paragraph(document, style: str, text: str = "") -> Paragraph:
     element = OxmlElement("w:p")
     paragraph = Paragraph(element, document._body)
-    paragraph.style = style
+    paragraph.style = ensure_style(document, style)
     if text:
         paragraph.add_run(text)
     return paragraph
@@ -246,7 +247,7 @@ def _append_pageref(parent, bookmark: str, page_number: str, font_size: float | 
 def _configure_entry_paragraph(paragraph: Paragraph, entry: TocEntry, template, document,
                                *, font_size: float | None = None) -> None:
     settings = template.table_of_contents
-    paragraph.style = "Formatly TOC"
+    paragraph.style = ensure_style(document, "Formatly TOC")
     paragraph.paragraph_format.left_indent = Cm(max(0, entry.level - 1) * settings.indent_per_level_cm)
     paragraph.paragraph_format.line_spacing = settings.entry_line_spacing
     paragraph.paragraph_format.space_after = Pt(settings.space_after_pt)
@@ -576,7 +577,7 @@ def remove_generated_entries(document) -> bool:
         if child.tag != qn("w:p"):
             continue
         paragraph = Paragraph(child, document)
-        if paragraph.style and paragraph.style.name == "Formatly TOC":
+        if safe_paragraph_style(paragraph).name == "Formatly TOC":
             child.getparent().remove(child)
             removed = True
     return removed
