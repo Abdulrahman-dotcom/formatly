@@ -415,6 +415,44 @@ def test_existing_sections_and_footer_text_are_replaced_but_header_text_survives
     assert "Existing header" in Document(output).sections[0].header._element.xml
 
 
+def test_two_existing_section_breaks_and_three_footers_use_product_plan(tmp_path):
+    source = tmp_path / "three-source-sections.docx"
+    output = tmp_path / "three-product-sections.docx"
+    document = Document()
+    document.add_paragraph("Project Title")
+    document.add_section(WD_SECTION.NEW_PAGE)
+    document.add_paragraph("CERTIFICATION")
+    document.add_paragraph("This report was reviewed and certified by the supervisor.")
+    document.add_section(WD_SECTION.NEW_PAGE)
+    document.add_paragraph("CHAPTER ONE: INTRODUCTION")
+    document.add_paragraph("This chapter introduces the report.")
+    for index, section in enumerate(document.sections, 1):
+        section.footer.is_linked_to_previous = False
+        section.footer.paragraphs[0].text = f"Source footer {index}"
+    document.save(source)
+
+    result = format_document(source, "general-academic", output, toc_mode="keep")
+
+    formatted = Document(output)
+    assert result.counts.sections_created == 3
+    assert len(formatted.sections) == 3
+    assert all(f"Source footer {index}" not in section.footer._element.xml
+               for index, section in enumerate(formatted.sections, 1))
+    document_xml, relationships, parts = _read_package(output)
+    sections = _section_properties(document_xml)
+    footers = [
+        _part_for_reference(section.find("w:footerReference", NS), relationships, parts)[0]
+        for section in sections
+    ]
+    assert len(set(footers)) == 3
+    assert _page_fields(_part_for_reference(
+        sections[0].find("w:footerReference", NS), relationships, parts,
+    )[1]) == 0
+    assert all(_page_fields(_part_for_reference(
+        section.find("w:footerReference", NS), relationships, parts,
+    )[1]) == 1 for section in sections[1:])
+
+
 def test_show_number_on_cover_adds_front_format_page_field(tmp_path, monkeypatch):
     custom_dir = _write_custom_template(tmp_path, show_cover=True)
     monkeypatch.setattr(engine_module, "load_template", lambda template_id: load_template(

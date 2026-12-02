@@ -22,6 +22,8 @@ Templates are UTF-8 JSON data files in `templates/`. The loader validates each f
 | `body.font_size_pt` | Body type size | Points; 6–72 | 12 |
 | `body.line_spacing` | Body line-height multiplier | Multiplier; 0.8–3.0 | 1.5 |
 | `body.space_after_pt` | Space after body paragraphs | Points; zero or greater | 0 |
+| `body.empty_paragraph_line_spacing` | Line-height multiplier for content-free blank paragraphs; paragraphs are kept but compacted to avoid blank pages | Multiplier; 0.8–3.0 | 0.8 |
+| `body.empty_paragraph_space_before_pt` / `body.empty_paragraph_space_after_pt` | Spacing around content-free blank paragraphs | Points; zero or greater | 0 |
 | `body.alignment` | Body paragraph alignment | `justify`, `left` | `justify` |
 | `body.first_line_indent_cm` | First-line paragraph indent | Centimetres; zero or greater | 0 |
 | `headings.level_1` | Chapter heading style | See [heading style fields](#heading-style-fields) | 14 pt Times New Roman, bold, all caps, centered, page break before, 0 pt before / 12 pt after, 1.0 line spacing |

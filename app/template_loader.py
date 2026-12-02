@@ -52,6 +52,9 @@ class BodySettings(TemplateModel):
     font_size_pt: float = Field(ge=6, le=72)
     line_spacing: float = Field(ge=0.8, le=3.0)
     space_after_pt: float = Field(ge=0)
+    empty_paragraph_line_spacing: float = Field(ge=0.8, le=3.0)
+    empty_paragraph_space_before_pt: float = Field(ge=0)
+    empty_paragraph_space_after_pt: float = Field(ge=0)
     alignment: BodyAlignment
     first_line_indent_cm: float = Field(ge=0)
 

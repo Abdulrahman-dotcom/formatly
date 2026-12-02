@@ -31,6 +31,17 @@ def test_diagnose_normal_sample_reports_each_stage_and_unusual_content(tmp_path,
     assert result["summary"]["sections"]["status"] == "OK"
     assert result["summary"]["pdf"]["status"].startswith("SKIPPED")
     assert "Stage summary:" in output.getvalue()
+    assert "Quality:" in output.getvalue()
+    assert "pages before: Unavailable" in output.getvalue()
+    assert "Detected structure:" in output.getvalue()
+    assert "title:" in output.getvalue()
+    assert "cover lines:" in output.getvalue()
+    assert "first front matter heading:" in output.getvalue()
+    assert "first chapter heading:" in output.getvalue()
+    assert "headings by level:" in output.getvalue()
+    assert result["quality"]["empty_headings"] == 0
+    assert result["quality"]["headings_ending_in_page_number"] == 0
+    assert result["quality"]["sections"]
     assert SAMPLE_B.read_bytes() == before
     assert set(inspect_unusual_content(SAMPLE_B)) == {
         "images", "tables", "text_boxes", "content_controls", "comments",

@@ -8,6 +8,10 @@ import threading
 import time
 
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import (
+    DecodedStreamObject, DictionaryObject, NameObject, NumberObject,
+)
 
 from app.config import settings
 from app.export import docx_export, pdf_export
@@ -72,6 +76,58 @@ def test_pdf_export_missing_converter_is_friendly(tmp_path, monkeypatch):
     monkeypatch.setattr(pdf_export, "find_soffice", lambda: None)
     with pytest.raises(pdf_export.PdfExportError, match="Word output is still available"):
         pdf_export.export_pdf(tmp_path / "input.docx", tmp_path)
+
+
+def test_pdf_quality_ignores_page_numbers_and_unused_images(tmp_path):
+    path = tmp_path / "quality.pdf"
+    writer = PdfWriter()
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    font_reference = writer._add_object(font)
+    image = DecodedStreamObject()
+    image.set_data(b"\xff\x00\x00")
+    image.update({
+        NameObject("/Type"): NameObject("/XObject"),
+        NameObject("/Subtype"): NameObject("/Image"),
+        NameObject("/Width"): NumberObject(1),
+        NameObject("/Height"): NumberObject(1),
+        NameObject("/ColorSpace"): NameObject("/DeviceRGB"),
+        NameObject("/BitsPerComponent"): NumberObject(8),
+    })
+    image_reference = writer._add_object(image)
+
+    def add_page(content: bytes, *, image_resource: bool = False):
+        page = writer.add_blank_page(width=100, height=100)
+        resources = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({
+                NameObject("/F1"): font_reference,
+            }),
+        })
+        if image_resource:
+            resources[NameObject("/XObject")] = DictionaryObject({
+                NameObject("/Im0"): image_reference,
+            })
+        page[NameObject("/Resources")] = resources
+        stream = DecodedStreamObject()
+        stream.set_data(content)
+        page[NameObject("/Contents")] = writer._add_object(stream)
+
+    add_page(b"")
+    add_page(b"BT /F1 12 Tf 10 50 Td (2) Tj ET")
+    add_page(b"BT /F1 12 Tf 10 50 Td (Visible text) Tj ET")
+    add_page(b"q 1 0 0 1 10 10 cm /Im0 Do Q", image_resource=True)
+    add_page(b"", image_resource=True)
+    with path.open("wb") as stream:
+        writer.write(stream)
+
+    assert pdf_export.inspect_pdf_quality(path) == {
+        "page_count": 5,
+        "blank_page_count": 3,
+    }
+    assert pdf_export.pdf_drawn_image_count(path) == 1
 
 
 def test_pdf_export_timeout_is_friendly_and_cleans_profile(tmp_path, monkeypatch):

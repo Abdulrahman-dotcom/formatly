@@ -35,6 +35,9 @@ def test_general_academic_template_loads_with_default_values():
     assert template.body.model_dump() == {
         "font_name": "Times New Roman", "font_size_pt": 12.0,
         "line_spacing": 1.5, "space_after_pt": 0.0,
+        "empty_paragraph_line_spacing": 0.8,
+        "empty_paragraph_space_before_pt": 0.0,
+        "empty_paragraph_space_after_pt": 0.0,
         "alignment": "justify", "first_line_indent_cm": 0.0,
     }
     assert template.headings.level_1.font_size_pt == 14

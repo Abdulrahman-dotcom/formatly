@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
 from pathlib import Path
+import struct
+import zlib
 from zipfile import ZipFile
 from lxml import etree
 
@@ -137,6 +140,131 @@ def test_builtin_styles_take_all_style_settings_from_template(tmp_path):
         ) == "000000"
     assert result.styles["Normal"].font.size.pt == template.body.font_size_pt
     assert result.styles["Caption"].font.size.pt == template.captions.font_size_pt
+    front_heading = result.styles["Formatly Front Heading"]
+    front_settings = template.headings.level_1
+    assert front_heading.base_style.name == "Heading 1"
+    assert front_heading.font.name == front_settings.font_name
+    assert front_heading.font.size.pt == front_settings.font_size_pt
+    assert front_heading.font.bold == front_settings.bold
+    assert front_heading.font.italic == front_settings.italic
+    assert front_heading.font.all_caps == front_settings.all_caps
+    assert front_heading.paragraph_format.alignment == {
+        "left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
+    }[front_settings.alignment]
+    assert front_heading.paragraph_format.space_before.pt == front_settings.space_before_pt
+    assert front_heading.paragraph_format.space_after.pt == front_settings.space_after_pt
+    assert front_heading.paragraph_format.line_spacing == front_settings.line_spacing
+    assert front_heading.paragraph_format.page_break_before == front_settings.page_break_before
+
+
+def test_empty_image_only_and_field_only_heading_paragraphs_are_reset(tmp_path):
+    source = tmp_path / "empty-heading-paragraphs.docx"
+    output = tmp_path / "formatted.docx"
+    document = Document()
+    document.add_paragraph("Project Title")
+    document.add_paragraph("CHAPTER ONE: INTRODUCTION", style="Heading 1")
+    document.add_paragraph("   ", style="Heading 1")
+    document.add_paragraph("Body text between the empty paragraphs.")
+
+    def png_chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    image_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + png_chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff"))
+        + png_chunk(b"IEND", b"")
+    )
+    image_paragraph = document.add_paragraph(style="Heading 1")
+    image_paragraph.add_run().add_picture(BytesIO(image_bytes))
+    document.add_paragraph("More body text.")
+
+    field_paragraph = document.add_paragraph(style="Heading 2")
+    field = OxmlElement("w:fldSimple")
+    field.set(qn("w:instr"), "PAGE")
+    field_paragraph._p.append(field)
+    document.add_paragraph("Final body text.")
+    original_text = [paragraph.text for paragraph in document.paragraphs]
+    document.save(source)
+
+    result = format_document(source, "general-academic", output, toc_mode="keep")
+
+    formatted = Document(output)
+    empty_paragraphs = [paragraph for paragraph in formatted.paragraphs
+                        if not paragraph.text.strip()]
+    assert len(empty_paragraphs) == 3
+    assert all(paragraph.style.name == "Normal" for paragraph in empty_paragraphs)
+    assert all(paragraph.paragraph_format.page_break_before is None
+               for paragraph in empty_paragraphs)
+    assert empty_paragraphs[0].paragraph_format.line_spacing == load_template(
+        "general-academic"
+    ).body.empty_paragraph_line_spacing
+    assert result.counts.empty_paragraphs == 3
+    assert any("Reset 3 empty or non-text Heading-style paragraph(s) to Normal"
+               in warning for warning in result.warnings)
+    assert [paragraph.text for paragraph in formatted.paragraphs] == original_text
+    assert formatted.paragraphs[4]._p.xpath(".//w:drawing")
+    assert formatted.paragraphs[6]._p.xpath(".//w:fldSimple")
+
+
+def test_empty_heading_run_does_not_stack_with_next_chapter_break(tmp_path):
+    source = tmp_path / "empty-heading-run.docx"
+    output = tmp_path / "empty-heading-run-formatted.docx"
+    document = Document()
+    document.add_paragraph("CHAPTER 1: INTRODUCTION", style="Heading 1")
+    document.add_paragraph("Body text before an empty-heading run.")
+    for _ in range(3):
+        document.add_paragraph("   ", style="Heading 1")
+    document.add_paragraph("CHAPTER 2: METHODS", style="Heading 1")
+    document.add_paragraph("Body text after the second chapter.")
+    document.save(source)
+
+    result = format_document(source, "general-academic", output, toc_mode="keep")
+
+    formatted = Document(output)
+    chapter = next(p for p in formatted.paragraphs if p.text == "CHAPTER 2: METHODS")
+    assert chapter.paragraph_format.page_break_before is False
+    assert sum(not p.text.strip() for p in formatted.paragraphs) == 3
+    assert all(p.style.name == "Normal" for p in formatted.paragraphs if not p.text.strip())
+    assert any("Disabled 1 redundant chapter page break" in warning
+               for warning in result.warnings)
+
+
+def test_cover_heading_styles_do_not_create_page_breaks(tmp_path):
+    source = tmp_path / "cover-headings.docx"
+    output = tmp_path / "cover-headings-formatted.docx"
+    document = Document()
+    cover_lines = (
+        "A REPORT ON INDUSTRIAL TRAINING",
+        "UNDERTAKEN AT",
+        "NEUROAIDS LABORATORY",
+        "COLLEGE OF MEDICINE",
+        "UNIVERSITY COLLEGE",
+        "BY",
+        "SAMPLE STUDENT",
+        "JUNE 2026",
+    )
+    for text in cover_lines:
+        paragraph = document.add_paragraph(text, style="Heading 1")
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        paragraph.runs[0].bold = True
+    document.add_paragraph("CERTIFICATION", style="Heading 1")
+    document.add_paragraph("CHAPTER 1: INTRODUCTION", style="Heading 1")
+    document.add_paragraph("Report body text.")
+    document.save(source)
+
+    format_document(source, "general-academic", output, toc_mode="generate")
+
+    formatted = Document(output)
+    for paragraph in formatted.paragraphs[:len(cover_lines)]:
+        assert paragraph.style.name == "Normal"
+        assert paragraph.paragraph_format.page_break_before is not True
+    certification = next(p for p in formatted.paragraphs if p.text == "CERTIFICATION")
+    chapter = next(p for p in formatted.paragraphs if p.text == "CHAPTER 1: INTRODUCTION")
+    assert certification.style.name == "Formatly Front Heading"
+    assert chapter.style.name == "Heading 1"
 
 
 def test_unexpected_engine_failure_carries_active_format_stage(tmp_path, monkeypatch):

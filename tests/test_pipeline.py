@@ -7,6 +7,7 @@ import pytest
 from docx import Document
 
 from app.pipeline import PipelineError, run_job
+from app.export.pdf_export import PdfExportDiagnostics, PdfExportResult
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,43 @@ def test_pipeline_formats_sample_b_to_docx(tmp_path):
     assert result.pdf_path is None
     assert "heading_counts" in result.report
     assert "formatting_counts" in result.report
+
+
+def test_pipeline_reports_pdf_quality_and_original_page_count(tmp_path, monkeypatch):
+    source = tmp_path / "input.docx"
+    document = Document()
+    document.add_paragraph("CHAPTER 1: INTRODUCTION", style="Heading 1")
+    document.add_paragraph("Report body text.")
+    document.save(source)
+    converted_sources = []
+
+    def fake_export_pdf(docx_path, job_folder):
+        converted_sources.append(Path(docx_path).resolve())
+        output = Path(job_folder) / f"{Path(docx_path).stem}.pdf"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"%PDF")
+        page_count = 8 if Path(docx_path).resolve() == source.resolve() else 9
+        diagnostics = PdfExportDiagnostics(
+            return_code=0, timed_out=False, stdout_tail=[], stderr_tail=[],
+            command_line="soffice --headless --convert-to pdf",
+            elapsed_seconds=0.1, output_exists=True, output_size_bytes=4,
+        )
+        return PdfExportResult(output, page_count, diagnostics)
+
+    monkeypatch.setattr("app.pipeline.export_pdf", fake_export_pdf)
+    monkeypatch.setattr(
+        "app.pipeline.inspect_pdf_quality",
+        lambda _path: {"page_count": 9, "blank_page_count": 2},
+    )
+
+    result = run_job(source, "general-academic", ["pdf"], toc_mode="keep")
+
+    assert len(converted_sources) == 2
+    assert source.resolve() in converted_sources
+    assert result.report["original_page_count"] == 8
+    assert result.report["formatted_page_count"] == 9
+    assert result.report["blank_page_count"] == 2
+    assert any("2 blank pages" in warning for warning in result.report["warnings"])
 
 
 def test_pipeline_rejects_unknown_template(tmp_path):

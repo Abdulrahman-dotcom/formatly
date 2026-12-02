@@ -236,8 +236,19 @@ def apply_template_styles(document, template: Template) -> None:
                               ("Formatly Front Heading", "Heading 1"),
                               ("Formatly TOC", "Normal")):
         ensure_style(document, name, base=parent_name)
-    front_heading = ensure_style(document, "Formatly Front Heading")
-    front_heading.paragraph_format.page_break_before = template.headings.level_1.page_break_before
+    front_heading = ensure_style(document, "Formatly Front Heading", base="Heading 1")
+    front_settings = template.headings.level_1
+    _set_style_font(front_heading, name=front_settings.font_name,
+                    size=front_settings.font_size_pt, bold=front_settings.bold,
+                    italic=front_settings.italic, all_caps=front_settings.all_caps)
+    front_heading.paragraph_format.alignment = _ALIGNMENTS[front_settings.alignment]
+    front_heading.paragraph_format.space_before = Pt(front_settings.space_before_pt)
+    front_heading.paragraph_format.space_after = Pt(front_settings.space_after_pt)
+    front_heading.paragraph_format.line_spacing = front_settings.line_spacing
+    front_heading.paragraph_format.page_break_before = front_settings.page_break_before
+    front_heading.paragraph_format.keep_with_next = True
+    front_heading.paragraph_format.keep_together = True
+    _set_style_color(front_heading, black=True)
     toc_style = ensure_style(document, "Formatly TOC")
     _set_style_font(toc_style, name=template.body.font_name,
                     size=template.table_of_contents.entry_font_size_pt)

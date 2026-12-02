@@ -1,4 +1,7 @@
 from pathlib import Path
+from io import BytesIO
+import struct
+import zlib
 
 import pytest
 from docx import Document
@@ -177,6 +180,135 @@ def test_cover_lines_are_not_headings(tmp_path):
         "A PROJECT SUBMITTED TO THE DEPARTMENT OF COMPUTER SCIENCE", "BY", "SAMPLE STUDENT", "JUNE 2026"))
 
 
+def test_image_first_paragraph_keeps_all_short_cover_lines_out_of_headings(tmp_path):
+    def png_chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    image = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + png_chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff"))
+        + png_chunk(b"IEND", b"")
+    )
+    path = tmp_path / "image-first-cover.docx"
+    doc = Document()
+    logo = doc.add_paragraph(style="Heading 1")
+    logo.add_run().add_picture(BytesIO(image))
+    cover = (
+        "A REPORT ON INDUSTRIAL TRAINING",
+        "UNDERTAKEN AT",
+        "NEUROAIDS LABORATORY",
+        "COLLEGE OF MEDICINE",
+        "UNIVERSITY COLLEGE",
+        "BY",
+        "SAMPLE STUDENT",
+        "JUNE 2026",
+    )
+    for line in cover:
+        paragraph = doc.add_paragraph(line, style="Heading 1")
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        paragraph.runs[0].bold = True
+    doc.add_paragraph("CERTIFICATION", style="Heading 1")
+    doc.add_paragraph("This report was reviewed and certified by the supervisor.")
+    doc.add_paragraph("CHAPTER ONE: INTRODUCTION", style="Heading 1")
+    doc.add_paragraph("The report introduces the industrial training experience.")
+    doc.save(path)
+
+    structure = detect_structure(path)
+
+    assert structure.title == cover[0]
+    assert structure.cover_page_lines == list(cover[1:])
+    assert structure.front_matter[0].title == "CERTIFICATION"
+    assert structure.chapters[0].text == "CHAPTER ONE: INTRODUCTION"
+    assert not any(heading.text in cover for heading in structure.headings)
+
+
+def test_typed_contents_and_figure_table_plate_entries_are_not_detected(tmp_path):
+    path = tmp_path / "typed-contents.docx"
+    doc = Document()
+    doc.add_paragraph("TABLE OF CONTENTS", style="Heading 1")
+    doc.add_paragraph("Chapter 1:-Introduction5", style="Heading 1")
+    doc.add_paragraph("Chapter 2;-Description of establishment\t7", style="Heading 1")
+    doc.add_paragraph("CHAPTER 3: Summary and recommendations")
+    doc.add_paragraph("1.1:-Background")
+
+    overview = doc.add_paragraph("Report overview")
+    overview.runs[0].bold = True
+    doc.add_paragraph(
+        "This overview paragraph contains ordinary body text and supports the heading candidate.")
+
+    doc.add_paragraph("LIST OF FIGURES", style="Heading 1")
+    doc.add_paragraph("Figure 1: Equipment layout\t9", style="Caption")
+    doc.add_paragraph("LIST OF TABLES", style="Heading 1")
+    doc.add_paragraph("Table 1: Weekly activities.....10", style="Heading 2")
+    doc.add_paragraph("LIST OF PLATES", style="Heading 1")
+    doc.add_paragraph("Plate 1: Laboratory view11", style="Heading 2")
+
+    doc.add_paragraph("CHAPTER ONE: INTRODUCTION", style="Heading 1")
+    doc.add_paragraph("1.1 Background")
+    doc.add_paragraph("3.4.1 Laboratory procedure")
+    doc.save(path)
+
+    structure = detect_structure(path)
+
+    typed_entries = {
+        "Chapter 1:-Introduction5",
+        "Chapter 2;-Description of establishment\t7",
+        "CHAPTER 3: Summary and recommendations",
+        "1.1:-Background",
+        "Figure 1: Equipment layout\t9",
+        "Table 1: Weekly activities.....10",
+        "Plate 1: Laboratory view11",
+    }
+    assert [chapter.text for chapter in structure.chapters] == ["CHAPTER ONE: INTRODUCTION"]
+    assert "Report overview" in [heading.text for heading in structure.headings]
+    assert not typed_entries.intersection(heading.text for heading in structure.headings)
+    assert not typed_entries.intersection(caption.text for caption in structure.captions)
+    assert "list of plates" in [section.kind for section in structure.front_matter]
+    assert [heading.level for heading in structure.headings if heading.text == "1.1 Background"] == [2]
+    assert [heading.level for heading in structure.headings
+            if heading.text == "3.4.1 Laboratory procedure"] == [3]
+
+
+def test_field_labels_and_certification_signature_lines_are_not_headings(tmp_path):
+    path = tmp_path / "field-labels.docx"
+    doc = Document()
+    doc.add_paragraph("Project title")
+    doc.add_paragraph("MATERIALS:")
+    doc.add_paragraph("1. Ethanol")
+    doc.add_paragraph("2. Specimen tubes")
+    doc.add_paragraph("PROCEDURE;")
+    doc.add_paragraph("The specimen was prepared.")
+    doc.add_paragraph("SPECIMEN:")
+    doc.add_paragraph("Blood sample")
+    doc.add_paragraph("CERTIFICATION")
+    for text in (
+        "OLANREWAJU FATHIA OPEYEMI ____",
+        "SIWES SUPERVISOR SIGNATURE AND DATE",
+        "DATE: ______",
+    ):
+        paragraph = doc.add_paragraph(text)
+        paragraph.runs[0].bold = True
+    doc.add_paragraph("CHAPTER 1: INTRODUCTION", style="Heading 1")
+    doc.add_paragraph("CHAPTER 2: LITERATURE REVIEW", style="Heading 1")
+    doc.add_paragraph("MATERIALS:", style="Heading 2")
+    doc.save(path)
+
+    structure = detect_structure(path)
+
+    detected = {heading.text for heading in structure.headings}
+    assert detected == {
+        "CHAPTER 1: INTRODUCTION",
+        "CHAPTER 2: LITERATURE REVIEW",
+        "MATERIALS:",
+    }
+    assert not detected.intersection({
+        "PROCEDURE;", "SPECIMEN:", "OLANREWAJU FATHIA OPEYEMI ____",
+        "SIWES SUPERVISOR SIGNATURE AND DATE", "DATE: ______",
+    })
+
+
 @pytest.mark.parametrize("label", ["APPENDIX A", "Appendix B: Questionnaire", "APPENDIX 1",
                                     "Appendices", "APPENDIX A: Sample Source Code"])
 def test_appendix_variants_are_back_matter_even_with_heading_style(tmp_path, label):
@@ -274,7 +406,8 @@ def test_debug_listing_includes_headings_cover_and_needs_review():
     assert "- Possible heading | 0.52 | short line" in output
 
 
-@pytest.mark.parametrize("phrase", ["Abstract", "Acknowledgements", "List of Figures", "Appendices", "References"])
+@pytest.mark.parametrize("phrase", ["Abstract", "Acknowledgements", "List of Figures",
+                                    "List of Tables", "List of Plates", "Appendices", "References"])
 def test_section_keywords(tmp_path, phrase):
     path = tmp_path / "section.docx"
     doc = Document(); doc.add_paragraph(phrase); doc.save(path)
@@ -290,7 +423,8 @@ def test_section_keywords(tmp_path, phrase):
     ("Certification", "front"), ("Approval", "front"),
     ("Declaration", "front"), ("Dedication", "front"), ("Abstract", "front"),
     ("Table of Contents", "front"), ("List of Figures", "front"),
-    ("List of Tables", "front"), ("List of Abbreviation", "front"),
+    ("List of Tables", "front"), ("List of Plates", "front"),
+    ("List of Abbreviation", "front"),
     ("List of Abbreviations", "front"), ("References", "back"),
     ("Bibliography", "back"), ("Appendix", "back"), ("Appendices", "back"),
 ])

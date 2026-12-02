@@ -144,6 +144,61 @@ def _set_style(paragraph: Paragraph, style_name: str) -> None:
     paragraph.style = ensure_style(paragraph.part, style_name)
 
 
+def _is_heading_style_name(style_name: str) -> bool:
+    folded = style_name.casefold()
+    return folded.startswith("heading ") or folded == "formatly front heading"
+
+
+def _repair_empty_heading_paragraphs(document, warnings: list[str]) -> int:
+    repaired = 0
+    for paragraph in document.paragraphs:
+        if paragraph.text.strip() or not _is_heading_style_name(
+                safe_paragraph_style(paragraph).name):
+            continue
+        _set_style(paragraph, "Normal")
+        paragraph.paragraph_format.page_break_before = None
+        repaired += 1
+    if repaired:
+        warnings.append(
+            f"Reset {repaired} empty or non-text Heading-style paragraph(s) to Normal."
+        )
+    assert all(
+        paragraph.text.strip() or not _is_heading_style_name(
+            safe_paragraph_style(paragraph).name)
+        for paragraph in document.paragraphs
+    ), "An empty paragraph still has a Heading style after formatting."
+    return repaired
+
+
+def _avoid_page_break_after_empty_heading_run(document, empty_heading_paragraphs: set,
+                                              warnings: list[str]) -> int:
+    blocks = list(_body_children(document))
+    adjusted = 0
+    for block_index, (position, kind, paragraph) in enumerate(blocks):
+        if (kind != "paragraph" or not paragraph.text.strip()
+                or safe_paragraph_style(paragraph).name != "Heading 1"
+                or paragraph.paragraph_format.page_break_before is not True):
+            continue
+        previous_index = block_index - 1
+        empty_heading_count = 0
+        while previous_index >= 0:
+            _, previous_kind, previous = blocks[previous_index]
+            if previous_kind != "paragraph" or not _paragraph_is_empty_gap(previous):
+                break
+            if previous._p in empty_heading_paragraphs:
+                empty_heading_count += 1
+            previous_index -= 1
+        if empty_heading_count < 2:
+            continue
+        paragraph.paragraph_format.page_break_before = False
+        adjusted += 1
+    if adjusted:
+        warnings.append(
+            f"Disabled {adjusted} redundant chapter page break(s) after runs of empty Heading 1 paragraphs."
+        )
+    return adjusted
+
+
 def _body_children(document):
     for position, child in enumerate(document.element.body.iterchildren()):
         if isinstance(child, CT_P):
@@ -329,6 +384,12 @@ def _cover_positions(structure: DocumentStructure, paragraphs: dict[int, Paragra
     """Match reported cover text in document order, retaining duplicate lines."""
     positions: set[int] = set()
     cursor = -1
+    if structure.title:
+        for position in sorted(paragraphs):
+            if paragraphs[position].text.strip() == structure.title.strip():
+                positions.add(position)
+                cursor = position
+                break
     for expected in structure.cover_page_lines:
         for position in sorted(paragraphs):
             if position <= cursor:
@@ -453,6 +514,11 @@ def _format_document_impl(input_path: str | Path, template_id: str,
     _set_compatibility_mode(document)
     blocks = list(_body_children(document))
     paragraphs = {pos: value for pos, kind, value in blocks if kind == "paragraph"}
+    empty_heading_paragraphs = {
+        paragraph._p for paragraph in paragraphs.values()
+        if not paragraph.text.strip()
+        and _is_heading_style_name(safe_paragraph_style(paragraph).name)
+    }
     for pos, kind, value in blocks:
         if kind == "unknown":
             warnings.append(f"Unsupported document element at position {pos} was left unchanged.")
@@ -498,8 +564,18 @@ def _format_document_impl(input_path: str | Path, template_id: str,
         if toc_mode == "keep" and safe_paragraph_style(paragraph).name == "Formatly TOC":
             continue
         if not paragraph.text.strip():
+            counts.empty_paragraphs += 1
+            paragraph.paragraph_format.page_break_before = None
             if not _has_unsupported_content(paragraph):
-                counts.empty_paragraphs += 1
+                paragraph.paragraph_format.line_spacing = (
+                    template.body.empty_paragraph_line_spacing
+                )
+                paragraph.paragraph_format.space_before = Pt(
+                    template.body.empty_paragraph_space_before_pt
+                )
+                paragraph.paragraph_format.space_after = Pt(
+                    template.body.empty_paragraph_space_after_pt
+                )
             else:
                 warnings.append(f"An empty-looking paragraph at position {pos} contains unsupported content and was left unchanged.")
             continue
@@ -556,6 +632,10 @@ def _format_document_impl(input_path: str | Path, template_id: str,
             run_cleanup.append((paragraph, True))
             continue
         if pos in title_positions or pos in cover_positions:
+            if pos in cover_positions:
+                if _is_heading_style_name(safe_paragraph_style(paragraph).name):
+                    _set_style(paragraph, "Normal")
+                paragraph.paragraph_format.page_break_before = None
             _set_font_on_paragraph(paragraph, template.body.font_name)
             continue
         list_paragraph = _is_list_paragraph(paragraph)
@@ -576,6 +656,8 @@ def _format_document_impl(input_path: str | Path, template_id: str,
     # properties on body, heading, section-heading, or caption runs.
     for paragraph, is_heading in run_cleanup:
         _clear_run_direct_formatting(paragraph, heading=is_heading)
+    _repair_empty_heading_paragraphs(document, warnings)
+    _avoid_page_break_after_empty_heading_run(document, empty_heading_paragraphs, warnings)
     # Heading styles now identify which author page breaks are redundant.
     _remove_redundant_page_breaks(document, counts, warnings)
     if counts.empty_paragraphs:

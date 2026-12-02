@@ -4,10 +4,11 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import logging
+import tempfile
 import time
 
 from app.export.docx_export import export_docx
-from app.export.pdf_export import PdfExportError, export_pdf
+from app.export.pdf_export import PdfExportError, export_pdf, inspect_pdf_quality
 from app.errors import FormatError, safe_stage
 from app.formatting.engine import format_document
 from app.formatting.front_matter import FrontMatterDetails
@@ -150,6 +151,32 @@ def run_job(input_path: str | Path, template_id: str,
         report["warnings"] = warnings
         if page_count is not None:
             report["pdf_page_count"] = page_count
+        if pdf_path is not None:
+            try:
+                quality = inspect_pdf_quality(pdf_path)
+                page_count = quality["page_count"]
+                report["pdf_page_count"] = page_count
+                report["formatted_page_count"] = page_count
+                report["blank_page_count"] = quality["blank_page_count"]
+                if quality["blank_page_count"]:
+                    warnings.append(f"{quality['blank_page_count']} blank pages in formatted PDF.")
+                with tempfile.TemporaryDirectory(prefix="formatly-original-pdf-") as temporary:
+                    try:
+                        original_export = export_pdf(source, temporary)
+                        report["original_page_count"] = original_export.page_count
+                    except PdfExportError as exc:
+                        logger.warning(
+                            "Original PDF page count unavailable for job_id=%s: %s",
+                            actual_job_id, exc,
+                        )
+                        warnings.append("The original PDF page count could not be measured.")
+            except Exception as exc:
+                logger.warning(
+                    "PDF quality inspection unavailable for job_id=%s: %s",
+                    actual_job_id, type(exc).__name__,
+                )
+                warnings.append("PDF blank-page inspection could not be completed.")
+        report["warnings"] = warnings
         elapsed = round(time.perf_counter() - started, 3)
         report["timing_seconds"] = elapsed
         return JobResult(output_docx, pdf_path, report, warnings, requested, page_count, elapsed)

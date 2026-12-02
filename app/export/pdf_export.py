@@ -13,6 +13,9 @@ import tempfile
 import threading
 import time
 
+from pypdf import PdfReader
+from pypdf.generic import ContentStream
+
 from app.config import settings
 
 
@@ -112,6 +115,85 @@ def _process_memory_mb() -> dict[str, float] | None:
 def pdf_page_count(path: str | Path) -> int:
     data = Path(path).read_bytes()
     return len(re.findall(rb"/Type\s*/Page\b", data))
+
+
+def _draws_image(content, resources, reader, visited: set[int]) -> bool:
+    if content is None:
+        return False
+    resources = resources.get_object() if hasattr(resources, "get_object") else resources
+    for operands, operator in content.operations:
+        if operator == b"INLINE IMAGE":
+            return True
+        if operator != b"Do" or not operands:
+            continue
+        xobjects = resources.get("/XObject", {}) if resources else {}
+        xobject = xobjects.get(operands[0]) if xobjects else None
+        if xobject is None:
+            continue
+        xobject = xobject.get_object() if hasattr(xobject, "get_object") else xobject
+        identity = id(xobject)
+        if identity in visited:
+            continue
+        visited.add(identity)
+        subtype = xobject.get("/Subtype")
+        if subtype == "/Image":
+            return True
+        if subtype == "/Form":
+            form_resources = xobject.get("/Resources") or resources
+            form_content = ContentStream(xobject, reader)
+            if _draws_image(form_content, form_resources, reader, visited):
+                return True
+    return False
+
+
+def inspect_pdf_quality(path: str | Path) -> dict[str, int]:
+    """Count pages with neither extractable content nor a drawn image."""
+    reader = PdfReader(str(path))
+    blank_pages = 0
+    for page in reader.pages:
+        text = (page.extract_text() or "").strip()
+        if re.fullmatch(r"(?:\d+|[ivxlcdm]+)", text, re.I):
+            text = ""
+        content = page.get_contents()
+        if not text and not _draws_image(content, page.get("/Resources"), reader, set()):
+            blank_pages += 1
+    return {"page_count": len(reader.pages), "blank_page_count": blank_pages}
+
+
+def _count_drawn_images(content, resources, reader, active_forms: set[int]) -> int:
+    if content is None:
+        return 0
+    resources = resources.get_object() if hasattr(resources, "get_object") else resources
+    count = 0
+    for operands, operator in content.operations:
+        if operator == b"INLINE IMAGE":
+            count += 1
+            continue
+        if operator != b"Do" or not operands:
+            continue
+        xobjects = resources.get("/XObject", {}) if resources else {}
+        xobject = xobjects.get(operands[0]) if xobjects else None
+        if xobject is None:
+            continue
+        xobject = xobject.get_object() if hasattr(xobject, "get_object") else xobject
+        subtype = xobject.get("/Subtype")
+        if subtype == "/Image":
+            count += 1
+        elif subtype == "/Form" and id(xobject) not in active_forms:
+            form_resources = xobject.get("/Resources") or resources
+            count += _count_drawn_images(
+                ContentStream(xobject, reader), form_resources, reader,
+                active_forms | {id(xobject)},
+            )
+    return count
+
+
+def pdf_drawn_image_count(path: str | Path) -> int:
+    """Count invoked image XObjects, ignoring unused image resources."""
+    reader = PdfReader(str(path))
+    return sum(_count_drawn_images(page.get_contents(), page.get("/Resources"),
+                                   reader, set())
+               for page in reader.pages)
 
 
 def _tail(value: bytes | str | None) -> list[str]:

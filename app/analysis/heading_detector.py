@@ -12,18 +12,24 @@ from app.analysis.structure import Block, DocumentStructure, Heading, Section
 FRONT = {
     "cover page", "title page", "certification", "approval", "declaration", "dedication",
     "acknowledgement", "acknowledgements", "acknowledgment", "acknowledgments", "abstract",
-    "table of contents", "list of figures", "list of tables", "list of abbreviation",
+    "table of contents", "list of figures", "list of tables", "list of plates", "list of abbreviation",
     "list of abbreviations",
 }
+TYPED_CONTENT_SECTIONS = {"table of contents", "list of figures", "list of tables", "list of plates"}
 BACK = {"references", "bibliography", "appendix", "appendices"}
 CHAPTER = re.compile(r"^chapter\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[ivxlcdm]+)\b", re.I)
 NUMBERED = re.compile(r"^(\d+(?:\.\d+){0,2})\.?\s+\S")
 BARE_LIST_NUMBER = re.compile(r"^\d+\.\s+\S")
 CAPTION = re.compile(r"^(figure|table)\s+\d+(?:\.\d+)*\s*[:.\-]", re.I)
+TYPED_PAGE_NUMBER = re.compile(r"(?:\d+|[.\t ]+[ivxlcdm]+)$", re.I)
+TYPED_NUMBERED_ENTRY = re.compile(r"^\d+(?:\.\d+){0,2}\s*[:;.\-]?\s*\S")
+SIGNATURE_FIELD = re.compile(r"\bsignature\b|_{2,}|\bdate\b\s*(?:[:_]|$)", re.I)
+FIELD_LABEL_END = re.compile(r"[:;]\s*$")
 SENTENCE_END = re.compile(r"[.!?][\"')\]]*$")
 CHAPTER_MARKER = re.compile(r"^chapter\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[ivxlcdm]+)\s*[:.\-]?\s*$", re.I)
 APPENDIX = re.compile(r"^appendix(?:\s+(?:[a-z]|\d+))?(?:\s*:\s*.*|\s+.+)?$", re.I)
 SENTENCE_VERB = re.compile(r"\b(?:shall|will|would|can|could|may|might|must|is|are|was|were|be|been|being|has|have|had|does|do|did|requires?|allows?|provides?|ensures?|contains?|includes?|uses?|means?)\b", re.I)
+MONTH = re.compile(r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)
 
 
 def heading_level(text: str) -> int | None:
@@ -69,6 +75,24 @@ def _sentence_not_heading(text: str) -> bool:
     return len(words) >= 6 and bool(SENTENCE_END.search(text)) and bool(SENTENCE_VERB.search(text))
 
 
+def _date_like_title(text: str) -> bool:
+    return bool(MONTH.search(text) and re.search(r"\d", text))
+
+
+def _is_field_label(block: dict, following: dict | None) -> bool:
+    text = block["text"].strip()
+    if (not FIELD_LABEL_END.search(text) or block["word_count"] > 6
+            or NUMBERED.match(text) or CHAPTER.match(text)
+            or _heading_style(block.get("style_name", ""))):
+        return False
+    if following is None:
+        return False
+    style_name = following.get("style_name", "").casefold()
+    return bool(following.get("numbered")
+                or style_name.startswith(("list", "bullet", "number"))
+                or following.get("word_count", 0) <= 16)
+
+
 def _numbered_list_positions(blocks: list[dict]) -> set[int]:
     """Find consecutive explicit 1. / 2. paragraph runs and exclude the run."""
     positions: set[int] = set()
@@ -80,6 +104,53 @@ def _numbered_list_positions(blocks: list[dict]) -> set[int]:
         if len(run) >= 2:
             positions.update(run)
         run = []
+    return positions
+
+
+def _typed_contents_positions(blocks: list[dict]) -> set[int]:
+    positions: set[int] = set()
+    for index, block in enumerate(blocks):
+        if block["kind"] != "paragraph":
+            continue
+        section_kind = _section_kind(block["text"], TYPED_CONTENT_SECTIONS)
+        if section_kind is None:
+            continue
+        is_contents = section_kind == "table of contents"
+        found_page_entry = False
+        for candidate_index, candidate in enumerate(blocks[index + 1:], index + 1):
+            if candidate["kind"] != "paragraph":
+                break
+            text = candidate["text"].strip()
+            if not text:
+                continue
+            page_number = bool(TYPED_PAGE_NUMBER.search(text))
+            if page_number and candidate["word_count"] <= 25:
+                positions.add(candidate["position"])
+                found_page_entry = True
+                continue
+            if (is_contents and found_page_entry
+                    and (CHAPTER.match(text) or TYPED_NUMBERED_ENTRY.match(text))):
+                positions.add(candidate["position"])
+                continue
+            if candidate["word_count"] > 25:
+                break
+            next_paragraph = next(
+                (item for item in blocks[candidate_index + 1:]
+                 if item["kind"] == "paragraph" and item["text"].strip()),
+                None,
+            )
+            has_heading_signal = (
+                _heading_style(candidate.get("style_name", ""))
+                or candidate.get("bold") or candidate.get("all_caps")
+                or candidate.get("centered")
+            )
+            if (has_heading_signal and next_paragraph
+                    and next_paragraph["word_count"] >= 16):
+                break
+            section_kind = _section_kind(text, TYPED_CONTENT_SECTIONS)
+            if section_kind and (_heading_style(candidate.get("style_name", ""))
+                                 or candidate.get("all_caps")):
+                break
     return positions
 
 
@@ -96,18 +167,36 @@ def detect_structure(path: str | Path) -> DocumentStructure:
     result.blocks = [Block(kind=b["kind"], text=b["text"], position=b["position"],
                            facts={k: v for k, v in b.items() if k not in ("kind", "text", "position")}) for b in raw]
     usable = [b for b in raw if b["kind"] == "paragraph" and b["text"]]
-    # The title is selected from early content before the first chapter heading.
-    # This also prevents a styled or visually prominent title becoming a heading.
-    before_chapter = []
-    for block in usable:
-        if CHAPTER.match(block["text"]):
-            break
-        before_chapter.append(block)
+    front_positions = [block["position"] for block in usable
+                       if _section_kind(block["text"], FRONT)]
+    typed_contents_positions = _typed_contents_positions(raw)
+    chapter_positions = [block["position"] for block in usable
+                         if CHAPTER.match(block["text"])
+                         and block["position"] not in typed_contents_positions]
+    anchor_positions = front_positions + chapter_positions
+    if not anchor_positions:
+        anchor_positions = [block["position"] for block in usable
+                            if _heading_style(block.get("style_name", ""))]
+    first_content = min(anchor_positions, default=None)
+    cover_prefix = [block for block in usable
+                    if first_content is not None and block["position"] < first_content]
+
+    # A picture-only first paragraph is not a title candidate; the first
+    # prominent textual line on the cover can still be selected.
+    if front_positions or chapter_positions:
+        title_prefix = cover_prefix
+    else:
+        title_prefix = []
+        for block in usable:
+            if CHAPTER.match(block["text"]):
+                break
+            title_prefix.append(block)
     title_candidates = []
-    for block in before_chapter:
+    for block in title_prefix:
         text = block["text"].strip()
         if (block["word_count"] > 15 or NUMBERED.match(text) or CHAPTER.match(text)
-                or _section_kind(text, FRONT) or _section_kind(text, BACK) or CAPTION.match(text)):
+                or _section_kind(text, FRONT) or _section_kind(text, BACK)
+                or CAPTION.match(text) or _date_like_title(text)):
             continue
         larger = bool(body_size and block["font_size"] and block["font_size"] > body_size)
         centered = block["centered"]
@@ -121,13 +210,11 @@ def detect_structure(path: str | Path) -> DocumentStructure:
     if title_candidates:
         _, title_position, title_block = max(title_candidates, key=lambda item: (item[0], -item[1]))
         result.title = title_block["text"]
-    first_content = next((i for i, block in enumerate(usable)
-                          if _section_kind(block["text"], FRONT) or CHAPTER.match(block["text"])
-                          or _heading_style(block.get("style_name", ""))), None)
-    cover_prefix = usable[:first_content] if first_content is not None else []
-    cover_positions = {block["position"] for block in cover_prefix if not _section_numbered(block["text"])}
+    cover_positions = {block["position"] for block in cover_prefix
+                       if not _section_numbered(block["text"])}
     result.cover_page_lines = [line for block in cover_prefix
-                               if block["position"] != title_position and not _section_numbered(block["text"])
+                               if block["position"] != title_position
+                               and not _section_numbered(block["text"])
                                for line in block["text"].splitlines()]
     result.cover_lines = len(result.cover_page_lines)
     # A marker and its immediately following centered/bold short title are one
@@ -135,6 +222,12 @@ def detect_structure(path: str | Path) -> DocumentStructure:
     merged_chapters: dict[int, tuple[str, list[int]]] = {}
     consumed: set[int] = set()
     numbered_list_positions = _numbered_list_positions(raw)
+    first_certification = min(
+        (block["position"] for block in usable
+         if _section_kind(block["text"], FRONT) == "certification"),
+        default=None,
+    )
+    first_body_chapter = min(chapter_positions, default=None)
     for index, block in enumerate(raw):
         if block["kind"] != "paragraph" or not block["text"].strip() or not CHAPTER_MARKER.fullmatch(block["text"].strip()):
             continue
@@ -152,7 +245,8 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         text = block["text"].strip()
         if not text:
             continue
-        if block["kind"] == "paragraph" and CAPTION.match(text):
+        if (block["kind"] == "paragraph" and block["position"] not in typed_contents_positions
+                and CAPTION.match(text)):
             result.captions.append(Block("caption", text, block["position"], {"caption_type": CAPTION.match(text).group(1).lower()}))
         front_kind = _section_kind(text, FRONT) if block["kind"] == "paragraph" else None
         back_kind = _section_kind(text, BACK) if block["kind"] == "paragraph" else None
@@ -160,6 +254,8 @@ def detect_structure(path: str | Path) -> DocumentStructure:
             result.front_matter.append(Section(text, front_kind, block["position"]))
         if back_kind:
             result.back_matter.append(Section(text, back_kind, block["position"]))
+        if block["position"] in typed_contents_positions:
+            continue
         if block["kind"] != "paragraph" or block.get("in_table"):
             continue
         if block["position"] in cover_positions:
@@ -188,6 +284,15 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         short = facts["word_count"] <= 15
         no_period = not SENTENCE_END.search(text)
         next_block = next((b for b in raw[idx + 1:] if b["kind"] == "paragraph" and b["text"].strip()), None)
+        if SIGNATURE_FIELD.search(text):
+            continue
+        if _is_field_label(block, next_block):
+            continue
+        if (first_certification is not None and first_body_chapter is not None
+                and first_certification < block["position"] < first_body_chapter
+                and block["word_count"] <= 6 and not NUMBERED.match(text)
+                and not _heading_style(block.get("style_name", ""))):
+            continue
         followed = bool(next_block and next_block["word_count"] >= 16)
         score, reasons = 0.0, []
         if is_heading_style:
@@ -239,10 +344,16 @@ def detect_structure(path: str | Path) -> DocumentStructure:
         else:
             result.headings.append(heading)
     raw_by_position = {block["position"]: block for block in raw}
-    result.chapters = [heading for heading in result.headings
-                       if heading.level == 1 and (CHAPTER.match(heading.text) or
-                           any(b["position"] == heading.position and _heading_style(b.get("style_name", ""))
-                               for b in raw))]
+    has_explicit_chapters = any(CHAPTER.match(heading.text) for heading in result.headings)
+    result.chapters = [
+        heading for heading in result.headings
+        if heading.level == 1 and (
+            CHAPTER.match(heading.text)
+            or not has_explicit_chapters
+            and any(b["position"] == heading.position and _heading_style(b.get("style_name", ""))
+                    for b in raw)
+        )
+    ]
     if result.chapters:
         previous: Heading | None = None
         for heading in result.headings:
