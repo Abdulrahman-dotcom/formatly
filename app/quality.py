@@ -145,10 +145,20 @@ def verify_integrity(source: str | Path, output: str | Path) -> IntegrityResult:
         else:
             missing_images.append(image_hash)
     if missing_images:
-        critical.append(
-            f"Critical image loss: {len(missing_images)} original image payload(s) "
-            "could not be found in the output."
+        significant_loss = (
+            len(original_images) <= 3
+            or len(missing_images) > max(1, len(original_images) // 10)
         )
+        if significant_loss:
+            critical.append(
+                f"Critical image loss: {len(missing_images)} original image payload(s) "
+                "could not be found in the output."
+            )
+        else:
+            warnings.append(
+                f"{len(missing_images)} original image payload(s) could not be matched "
+                "and may include unsupported package objects."
+            )
 
     if len(output_tables) > len(original_tables):
         warnings.append("The output contains generated or added table content.")

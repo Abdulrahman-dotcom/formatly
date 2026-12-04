@@ -492,6 +492,13 @@ def prepare_contents(document, template, structure: DocumentStructure,
         title, instruction, caption_kind = targets[page_kind]
         section = section_by_kind.get(page_kind)
         heading = paragraphs.get(section.position) if section else None
+        if heading is None:
+            normalized_title = normalize_text(title).rstrip(":")
+            heading = next(
+                (paragraph for paragraph in document.paragraphs
+                 if normalize_text(paragraph.text).rstrip(":") == normalized_title),
+                None,
+            )
         if caption_kind and not caption_entries[caption_kind]:
             if heading is not None:
                 result.warnings.append(f"A typed {title} page was left unchanged because no {caption_kind} captions were detected.")
