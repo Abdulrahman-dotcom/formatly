@@ -114,27 +114,25 @@ def test_sample_upload_docx_report_and_download(client, sample_name):
 
 def test_both_outputs_and_pdf_availability(client, pdf_available):
     response = upload(client, data={"outputs": "both"})
+    if not pdf_available:
+        assert response.status_code == 422
+        assert response.json()["error"]["stage"] == "pdf"
+        return
     assert response.status_code == 201
     job = response.json()
-    if not pdf_available:
-        assert "docx" in job["downloads"]
-        assert any("LibreOffice" in warning for warning in job["report"]["warnings"])
-    else:
-        assert "pdf" in job["downloads"]
-        pdf = client.get(job["downloads"]["pdf"])
-        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-        assert job["report"]["pdf_page_count"] >= 1
+    assert "pdf" in job["downloads"]
+    pdf = client.get(job["downloads"]["pdf"])
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert job["report"]["pdf_page_count"] >= 1
 
 
-def test_pdf_failure_keeps_docx_and_adds_warning(client, monkeypatch):
+def test_pdf_failure_blocks_both_outputs(client, monkeypatch):
     missing_soffice = str(Path(settings.storage_dir) / "missing-soffice.exe")
     monkeypatch.setattr(settings, "soffice_path", missing_soffice)
     monkeypatch.setenv("SOFFICE_PATH", missing_soffice)
     response = upload(client, data={"outputs": "both"})
-    assert response.status_code == 201
-    job = response.json()
-    assert "docx" in job["downloads"] and "pdf" not in job["downloads"]
-    assert any("Word output is still available" in warning for warning in job["report"]["warnings"])
+    assert response.status_code == 422
+    assert response.json()["error"]["stage"] == "pdf"
 
 
 def test_validation_errors(client, monkeypatch):

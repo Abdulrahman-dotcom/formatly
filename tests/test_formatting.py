@@ -624,6 +624,39 @@ def test_paragraph_with_image_is_not_deleted_or_reformatted(tmp_path):
     assert any("unsupported Word content" in warning for warning in result.warnings)
 
 
+def test_template_consumers_format_references_code_and_equations(tmp_path):
+    source = tmp_path / "complex-template-consumers.docx"
+    doc = Document()
+    doc.add_paragraph("REFERENCES", style="Heading 1")
+    doc.add_paragraph("Author, A. (2026). A long reference entry.")
+    doc.add_paragraph("APPENDIX A", style="Heading 1")
+    code_style = doc.styles.add_style("Code Listing", 1)
+    code = doc.add_paragraph("print('hello')", style=code_style)
+    equation = doc.add_paragraph("Equation")
+    o_math = OxmlElement("m:oMath")
+    equation._p.append(o_math)
+    doc.save(source)
+
+    output = tmp_path / "complex-template-consumers-formatted.docx"
+    result = format_document(source, "general-academic", output, toc_mode="keep")
+    formatted = Document(output)
+
+    template = load_template("general-academic")
+    reference = next(p for p in formatted.paragraphs
+                     if p.text.startswith("Author, A."))
+    assert reference.paragraph_format.line_spacing == template.references.line_spacing
+    assert abs(reference.paragraph_format.first_line_indent.cm
+               + template.references.hanging_indent_cm) < 0.01
+    code_after = next(p for p in formatted.paragraphs if p.text == "print('hello')")
+    assert code_after.runs[0].font.name == template.code_listing.font_name
+    assert code_after.runs[0].font.size.pt == template.code_listing.font_size_pt
+    equation_after = next(p for p in formatted.paragraphs if p.text == "Equation")
+    assert equation_after.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert result.counts.reference_paragraphs == 1
+    assert result.counts.code_listing_paragraphs == 1
+    assert result.counts.equation_paragraphs == 1
+
+
 def test_table_text_is_preserved_and_uses_template_spacing(tmp_path):
     source = tmp_path / "table.docx"
     doc = Document()

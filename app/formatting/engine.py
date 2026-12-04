@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 import sys
 import tempfile
 from typing import Callable
@@ -51,6 +52,9 @@ class FormatCounts:
     toc_entries: int = 0
     lists_generated: list[str] = field(default_factory=list)
     toc_page_numbers: str = "off"
+    reference_paragraphs: int = 0
+    code_listing_paragraphs: int = 0
+    equation_paragraphs: int = 0
 
 
 @dataclass
@@ -380,6 +384,95 @@ def _style_tables(document, template, warnings: list[str]) -> int:
     return styled
 
 
+def _normalize_heading_hierarchy(structure: DocumentStructure) -> list[str]:
+    """Prevent skipped heading levels and duplicate positions without rewriting text."""
+    warnings: list[str] = []
+    seen_positions: set[int] = set()
+    previous_level = 0
+    for heading in sorted(structure.headings, key=lambda item: item.position):
+        if heading.position in seen_positions:
+            continue
+        seen_positions.add(heading.position)
+        original_level = heading.level
+        if heading.level < 1:
+            heading.level = 1
+        if heading.level > 3:
+            heading.level = 3
+        if previous_level and heading.level > previous_level + 1:
+            heading.level = previous_level + 1
+            warnings.append(
+                f"Heading '{heading.text[:80]}' was demoted from level {original_level} "
+                f"to {heading.level} to avoid a skipped level."
+            )
+        previous_level = heading.level
+    return warnings
+
+
+def _style_references(document, template, warnings: list[str]) -> int:
+    heading_text = template.references.heading_text.strip().casefold()
+    in_references = False
+    styled = 0
+    for paragraph in document.paragraphs:
+        text = paragraph.text.strip()
+        if text.casefold() == heading_text:
+            in_references = True
+            continue
+        if in_references:
+            folded = text.casefold()
+            if re.match(r"^(appendix(?:\s+[a-z0-9])?|references?|bibliography)\b", folded):
+                in_references = False
+                continue
+            if not text:
+                continue
+            if _has_unsupported_content(paragraph):
+                warnings.append(
+                    "A reference entry contains unsupported Word content and was left unchanged."
+                )
+                continue
+            paragraph.paragraph_format.left_indent = Cm(
+                template.references.hanging_indent_cm
+            )
+            paragraph.paragraph_format.first_line_indent = Cm(
+                -template.references.hanging_indent_cm
+            )
+            paragraph.paragraph_format.line_spacing = template.references.line_spacing
+            paragraph.paragraph_format.space_after = Pt(template.references.space_after_pt)
+            _set_font_on_paragraph(paragraph, template.body.font_name)
+            styled += 1
+    return styled
+
+
+def _style_code_and_equations(document, template, warnings: list[str]) -> tuple[int, int]:
+    code_count = 0
+    equation_count = 0
+    for paragraph in document.paragraphs:
+        style_name = safe_paragraph_style(paragraph).name.casefold()
+        is_code = (
+            "code" in style_name or "listing" in style_name
+            or "code" in paragraph.text.casefold() and len(paragraph.text.strip()) < 40
+        )
+        if is_code:
+            for run_element in paragraph._p.xpath(".//w:r"):
+                set_run_font_name(Run(run_element, paragraph),
+                                  template.code_listing.font_name)
+                Run(run_element, paragraph).font.size = Pt(
+                    template.code_listing.font_size_pt
+                )
+            paragraph.paragraph_format.line_spacing = template.code_listing.line_spacing
+            code_count += 1
+
+        has_equation = bool(paragraph._p.xpath(".//m:oMath|.//m:oMathPara"))
+        if has_equation:
+            alignment = {
+                "left": WD_ALIGN_PARAGRAPH.LEFT,
+                "center": WD_ALIGN_PARAGRAPH.CENTER,
+                "right": WD_ALIGN_PARAGRAPH.RIGHT,
+            }[template.equations.alignment]
+            paragraph.alignment = alignment
+            equation_count += 1
+    return code_count, equation_count
+
+
 def _cover_positions(structure: DocumentStructure, paragraphs: dict[int, Paragraph]) -> set[int]:
     """Match reported cover text in document order, retaining duplicate lines."""
     positions: set[int] = set()
@@ -503,6 +596,7 @@ def _format_document_impl(input_path: str | Path, template_id: str,
         mark_stage("detect")
         structure = detect_structure(source)
     warnings: list[str] = []
+    warnings.extend(_normalize_heading_hierarchy(structure))
     counts = FormatCounts(
         headings_level_1=sum(h.level == 1 for h in structure.headings),
         headings_level_2=sum(h.level == 2 for h in structure.headings),
@@ -512,6 +606,9 @@ def _format_document_impl(input_path: str | Path, template_id: str,
     mark_stage("format")
     apply_template_styles(document, template)
     _set_compatibility_mode(document)
+    code_count, equation_count = _style_code_and_equations(document, template, warnings)
+    counts.code_listing_paragraphs = code_count
+    counts.equation_paragraphs = equation_count
     blocks = list(_body_children(document))
     paragraphs = {pos: value for pos, kind, value in blocks if kind == "paragraph"}
     empty_heading_paragraphs = {
@@ -638,6 +735,9 @@ def _format_document_impl(input_path: str | Path, template_id: str,
                 paragraph.paragraph_format.page_break_before = None
             _set_font_on_paragraph(paragraph, template.body.font_name)
             continue
+        style_name = safe_paragraph_style(paragraph).name.casefold()
+        if "code" in style_name or "listing" in style_name:
+            continue
         list_paragraph = _is_list_paragraph(paragraph)
         if not list_paragraph or safe_paragraph_style(paragraph).name.casefold() == "normal":
             _set_style(paragraph, "Normal")
@@ -652,6 +752,7 @@ def _format_document_impl(input_path: str | Path, template_id: str,
         run_cleanup.append((paragraph, False))
         counts.body_paragraphs += 1
     counts.table_cells = _style_tables(document, template, warnings)
+    counts.reference_paragraphs = _style_references(document, template, warnings)
     # Final pass: no later formatting operation may restore direct font
     # properties on body, heading, section-heading, or caption runs.
     for paragraph, is_heading in run_cleanup:

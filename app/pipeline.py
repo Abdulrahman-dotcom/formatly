@@ -15,6 +15,7 @@ from app.formatting.front_matter import FrontMatterDetails
 from app.template_loader import TemplateLoadError, load_template
 from app.formatting.toc import PdfTextProvider
 from app.diagnostics import log_job_exception
+from app.quality import release_gate, verify_integrity
 
 
 @dataclass
@@ -123,6 +124,12 @@ def run_job(input_path: str | Path, template_id: str,
             "format",
             lambda: export_docx(formatted.output_path, folder, original_name or source.name),
         )
+        integrity = verify_integrity(source, output_docx)
+        if not integrity.passed:
+            raise FormatError(
+                "Document integrity verification found critical content loss.",
+                stage="integrity",
+            )
         warnings = list(formatted.warnings)
         pdf_path = None
         page_count = None
@@ -146,6 +153,8 @@ def run_job(input_path: str | Path, template_id: str,
                                                          Path(original_name).name if original_name else "",
                                                          Path(original_name).stem if original_name else ""]))
                     warnings.append(str(exc))
+                    if "pdf" in requested and "docx" in requested:
+                        raise FormatError(str(exc), stage="pdf") from exc
         mark_stage("format")
         report = _report(formatted.structure, formatted)
         report["warnings"] = warnings
@@ -177,6 +186,26 @@ def run_job(input_path: str | Path, template_id: str,
                 )
                 warnings.append("PDF blank-page inspection could not be completed.")
         report["warnings"] = warnings
+        blank_count = report.get("blank_page_count")
+        gate = release_gate(
+            integrity=integrity,
+            requested_outputs=tuple(requested),
+            docx_path=output_docx,
+            pdf_path=pdf_path,
+            pdf_page_count=page_count,
+            pdf_blank_page_count=blank_count if isinstance(blank_count, int) else None,
+        )
+        report["release_gate"] = {
+            "passed": gate.passed,
+            "critical_failures": list(gate.critical_failures),
+            "warnings": list(gate.warnings),
+            "integrity": asdict(gate.integrity) if gate.integrity is not None else None,
+        }
+        if not gate.passed:
+            raise FormatError(
+                "; ".join(gate.critical_failures),
+                stage="integrity" if integrity.critical_failures else "pdf",
+            )
         elapsed = round(time.perf_counter() - started, 3)
         report["timing_seconds"] = elapsed
         return JobResult(output_docx, pdf_path, report, warnings, requested, page_count, elapsed)
