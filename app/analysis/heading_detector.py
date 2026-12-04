@@ -12,10 +12,10 @@ from app.analysis.structure import Block, DocumentStructure, Heading, Section
 FRONT = {
     "cover page", "title page", "certification", "approval", "declaration", "dedication",
     "acknowledgement", "acknowledgements", "acknowledgment", "acknowledgments", "abstract",
-    "table of contents", "list of figures", "list of tables", "list of plates", "list of abbreviation",
+    "table of contents", "contents", "list of figures", "list of tables", "list of plates", "list of abbreviation",
     "list of abbreviations",
 }
-TYPED_CONTENT_SECTIONS = {"table of contents", "list of figures", "list of tables", "list of plates"}
+TYPED_CONTENT_SECTIONS = {"table of contents", "contents", "list of figures", "list of tables", "list of plates"}
 BACK = {"references", "bibliography", "appendix", "appendices"}
 CHAPTER = re.compile(r"^chapter\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[ivxlcdm]+)\b", re.I)
 NUMBERED = re.compile(r"^(\d+(?:\.\d+){0,2})\.?\s+\S")
@@ -30,6 +30,12 @@ CHAPTER_MARKER = re.compile(r"^chapter\s+(?:\d+|one|two|three|four|five|six|seve
 APPENDIX = re.compile(r"^appendix(?:\s+(?:[a-z]|\d+))?(?:\s*:\s*.*|\s+.+)?$", re.I)
 SENTENCE_VERB = re.compile(r"\b(?:shall|will|would|can|could|may|might|must|is|are|was|were|be|been|being|has|have|had|does|do|did|requires?|allows?|provides?|ensures?|contains?|includes?|uses?|means?)\b", re.I)
 MONTH = re.compile(r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)
+
+
+def is_typed_page_entry(text: str) -> bool:
+    """Return whether a short paragraph ends in a printed page number."""
+    value = text.strip()
+    return len(value.split()) <= 25 and bool(TYPED_PAGE_NUMBER.search(value))
 
 
 def heading_level(text: str) -> int | None:
@@ -123,8 +129,7 @@ def _typed_contents_positions(blocks: list[dict]) -> set[int]:
             text = candidate["text"].strip()
             if not text:
                 continue
-            page_number = bool(TYPED_PAGE_NUMBER.search(text))
-            if page_number and candidate["word_count"] <= 25:
+            if is_typed_page_entry(text):
                 positions.add(candidate["position"])
                 found_page_entry = True
                 continue

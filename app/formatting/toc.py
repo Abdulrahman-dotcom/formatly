@@ -14,19 +14,20 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 from docx.text.paragraph import Paragraph
 
+from app.analysis.heading_detector import is_typed_page_entry
 from app.analysis.structure import DocumentStructure, Heading, Section
 from app.formatting.styles import ensure_style, safe_paragraph_style
 
 
 _PAGE_KIND = {
     "table of contents": "table_of_contents",
+    "contents": "table_of_contents",
     "list of figures": "list_of_figures",
     "list of tables": "list_of_tables",
 }
 _ROMAN = ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"),
           (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"),
           (5, "v"), (4, "iv"), (1, "i"))
-_TYPED_LINE_END = re.compile(r"(?:[.\t ]*)(?:\d+|[ivxlcdm]+)$", re.I)
 _UNSAFE = {"drawing", "pict", "object", "txbxContent", "fldSimple", "fldChar",
            "instrText", "bookmarkStart", "bookmarkEnd", "commentRangeStart",
            "commentRangeEnd", "permStart", "permEnd", "sectPr", "footnoteReference",
@@ -130,8 +131,13 @@ def _typed_list_body(document, heading: Paragraph, next_front_paragraphs: set) -
         if _page_break(paragraph):
             break
         text = paragraph.text.strip()
-        if (not _plain_paragraph(paragraph) or len(text) > 200
-                or not _TYPED_LINE_END.search(text)):
+        if not text:
+            if not _plain_paragraph(paragraph):
+                return None
+            continue
+        if not is_typed_page_entry(text):
+            break
+        if not _plain_paragraph(paragraph):
             return None
         result.append(paragraph)
     return result
@@ -309,7 +315,13 @@ def build_fields(document, entries: list[TocEntry], *, field_instruction: str,
 
 
 def _page_contains(page_text: str, search_text: str) -> bool:
-    return bool(search_text and normalize_text(search_text) in normalize_text(page_text))
+    def searchable(value: str) -> str:
+        value = (value or "").replace("\u00ad", "").casefold()
+        return " ".join(re.sub(r"[^\w]+", " ", value).split())
+
+    needle = searchable(search_text)
+    haystack = searchable(page_text)
+    return bool(needle and f" {needle} " in f" {haystack} ")
 
 
 def _find_pages(page_texts: list[str], text: str) -> list[int]:
@@ -718,12 +730,17 @@ def finalize_page_numbers(document, build: ContentsBuildResult, template, output
             shutil.copy2(pdf_source, sidecar)
         document.save(str(output_docx))
         return "computed", sidecar, len(final_texts), warnings
-    except Exception:
+    except Exception as exc:
         for entry in build.entries:
             entry.page_number = "\u2013"
         _rebuild_field_pages(document, build.field_pages, template)
         set_update_fields(document)
-        warnings.append("Page numbers could not be calculated because PDF conversion or text extraction failed. Open the Word file and answer Yes to its update prompt to fill them in.")
+        failure_type = type(exc.__cause__ or exc).__name__
+        warnings.append(
+            "Page numbers could not be calculated because PDF conversion or text extraction "
+            f"failed ({failure_type}). Open the Word file and answer Yes to its update "
+            "prompt to fill them in."
+        )
         return "pending-in-word", None, None, warnings
     finally:
         if work_dir is not None:

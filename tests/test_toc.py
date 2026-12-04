@@ -91,7 +91,7 @@ def test_page_number_mapping_ignores_contents_pages_and_formats_roman_and_decima
     pages = [
         "CERTIFICATION",  # front matter starts at printed i
         "TABLE OF CONTENTS\nCertification\nCHAPTER ONE: INTRODUCTION\nReferences",
-        "LIST OF FIGURES", "CHAPTER ONE:\nINTRODUCTION", "1.1 body", "REFERENCES",
+        "LIST OF FIGURES", "CHAPTER ONE\nINTRODUCTION", "1.1 body", "REFERENCES",
     ]
     result = compute_page_numbers(entries, pages,
                                   main_body_text="CHAPTER ONE: INTRODUCTION",
@@ -176,6 +176,59 @@ def test_generation_is_idempotent(tmp_path):
     assert first_texts == second_texts
     assert len(first_texts) == len(second_texts)
     assert sum(text == "TABLE OF CONTENTS" for text, _ in second_texts) == 1
+    assert any(style == "Formatly TOC" for _, style in second_texts)
+    xml, _ = _xml(second)
+    instructions = xml.xpath(".//w:instrText/text()", namespaces=NS)
+    assert sum(instruction.startswith(" TOC ") for instruction in instructions) == 3
+    assert {node.get(qn("w:fldCharType")) for node in xml.xpath(".//w:fldChar", namespaces=NS)} >= {
+        "begin", "separate", "end",
+    }
+
+
+def test_typed_contents_page_number_forms_are_reported_and_body_is_preserved(tmp_path):
+    source = tmp_path / "typed-contents.docx"
+    output = tmp_path / "typed-contents-output.docx"
+    document = Document()
+    document.add_paragraph("Project title", style="Title")
+    document.add_paragraph("Contents", style="Heading 1")
+    typed_lines = [
+        "Chapter 1:-Introduction5",
+        "Chapter 2;-Background..... 7",
+        "Chapter 3: Methods\t8",
+        "Chapter 4: Results 9",
+    ]
+    for line in typed_lines:
+        document.add_paragraph(line, style="Heading 1")
+    document.add_paragraph("CHAPTER ONE: INTRODUCTION", style="Heading 1")
+    document.add_paragraph("Body content after the typed contents remains.")
+    document.save(source)
+
+    result = format_document(source, "general-academic", output,
+                             toc_pdf_text_provider=_fake_pages)
+
+    assert result.replaced_toc_lines == typed_lines
+    output_text = [text for text, _ in _texts(output)]
+    assert "Body content after the typed contents remains." in output_text
+    assert not any(line in output_text for line in typed_lines)
+
+
+def test_pdf_page_number_pass_failure_is_reported(tmp_path):
+    source = tmp_path / "source.docx"
+    output = tmp_path / "output.docx"
+    _input(source)
+    calls = []
+
+    def failed_provider(path):
+        calls.append(path)
+        raise TimeoutError("conversion timed out")
+
+    result = format_document(source, "general-academic", output,
+                             toc_pdf_text_provider=failed_provider)
+
+    assert calls
+    assert result.counts.toc_page_numbers == "pending-in-word"
+    assert result.toc_pdf_path is None
+    assert any("TimeoutError" in warning for warning in result.warnings)
 
 
 @pytest.mark.parametrize("sample_name", SAMPLES[:3])
@@ -188,8 +241,15 @@ def test_samples_a_to_c_get_front_heading_and_caption_styles(tmp_path, sample_na
                     toc_pdf_text_provider=_fake_pages)
     document = Document(output)
     assert "Formatly Front Heading" in {p.style.name for p in document.paragraphs}
-    assert all(p.style.name in {"Formatly Figure Caption", "Formatly Table Caption"}
-               for p in document.paragraphs if p.text.startswith(("Figure ", "Table ")))
+    expected_styles = {
+        "figure": "Formatly Figure Caption",
+        "table": "Formatly Table Caption",
+    }
+    detected_captions = detect_structure(source).captions
+    for caption in detected_captions:
+        expected_style = expected_styles[caption.facts["caption_type"]]
+        assert any(p.text == caption.text and p.style.name == expected_style
+                   for p in document.paragraphs)
 
 
 def test_sample_d_no_chapters_still_gets_a_contents_field_and_no_lists(tmp_path):
