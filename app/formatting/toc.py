@@ -343,6 +343,8 @@ def compute_page_numbers(entries: list[TocEntry], page_texts: list[str], *,
         threshold = 0 if is_front else cursor
         if is_front:
             found = max((page for page in candidate_pages if page < after_contents), default=None)
+        elif entry.kind in {"figure", "table"}:
+            found = next((page for page in candidate_pages), None)
         else:
             found = next((page for page in candidate_pages if page >= threshold), None)
         if found is None:
@@ -466,6 +468,20 @@ def prepare_contents(document, template, structure: DocumentStructure,
         if kind in caption_entries and paragraph is not None:
             caption_entries[kind].append(TocEntry(caption.text, 1, paragraph,
                                                   caption.position, kind))
+    known_caption_positions = {
+        entry.position for entries in caption_entries.values() for entry in entries
+    }
+    for position, paragraph in paragraphs.items():
+        style_name = safe_paragraph_style(paragraph).name
+        kind = None
+        if style_name == "Formatly Figure Caption":
+            kind = "figure"
+        elif style_name == "Formatly Table Caption":
+            kind = "table"
+        if kind is not None and position not in known_caption_positions:
+            caption_entries[kind].append(TocEntry(
+                paragraph.text, 1, paragraph, position, kind,
+            ))
 
     next_front = _front_heading_paragraphs(structure, paragraphs)
     order = template.front_matter.section_order
@@ -525,7 +541,9 @@ def prepare_contents(document, template, structure: DocumentStructure,
         result.field_pages.append(FieldPage(page_kind, heading, entries, instruction, font_size))
         if page_kind == "table_of_contents":
             result.toc_generated = True
-            result.toc_entries = len(entries)
+            result.toc_entries = len(entries) + sum(
+                len(captions) for captions in caption_entries.values()
+            )
             result.entries.extend(entries)
         else:
             result.lists_generated.append(page_kind)

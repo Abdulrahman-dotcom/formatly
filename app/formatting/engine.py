@@ -363,6 +363,10 @@ def _style_tables(document, template, warnings: list[str]) -> int:
     while pending_tables:
         table = pending_tables.pop()
         for row in table.rows:
+            tr_pr = row._tr.get_or_add_trPr()
+            if tr_pr.find(qn("w:cantSplit")) is None:
+                cant_split = OxmlElement("w:cantSplit")
+                tr_pr.append(cant_split)
             for cell in row.cells:
                 cell_key = cell._tc
                 if cell_key in seen_cells:
@@ -681,7 +685,7 @@ def _format_document_impl(input_path: str | Path, template_id: str,
             if heading is not None or pos in front_back or pos in caption_positions:
                 if pos in front_back:
                     is_front_heading = pos in {item.position for item in structure.front_matter}
-                    if is_front_heading and toc_mode == "generate" and not template.table_of_contents.include_front_matter:
+                    if is_front_heading:
                         _set_style(paragraph, "Formatly Front Heading")
                     else:
                         _set_style(paragraph, "Heading 1")
@@ -709,20 +713,26 @@ def _format_document_impl(input_path: str | Path, template_id: str,
             run_cleanup.append((paragraph, True))
             continue
         if pos in front_back:
-            if (toc_mode == "keep"
-                    and safe_paragraph_style(paragraph).name == "Formatly Front Heading"):
-                continue
             is_front_heading = pos in {item.position for item in structure.front_matter}
-            if is_front_heading and toc_mode == "generate" and not template.table_of_contents.include_front_matter:
+            if is_front_heading:
                 _set_style(paragraph, "Formatly Front Heading")
             else:
                 _set_style(paragraph, "Heading 1")
             _clear_paragraph_format(paragraph)
             run_cleanup.append((paragraph, True))
             continue
+        is_caption = pos in caption_positions
+        caption_type = None
         if pos in caption_positions:
             caption_type = next(item.facts.get("caption_type") for item in structure.captions
                                 if item.position == pos)
+        elif re.match(r"^figure\s+\d", paragraph.text.strip(), re.I):
+            is_caption = True
+            caption_type = "figure"
+        elif re.match(r"^table\s+\d", paragraph.text.strip(), re.I):
+            is_caption = True
+            caption_type = "table"
+        if is_caption:
             _set_style(paragraph, "Formatly Figure Caption" if caption_type == "figure"
                        else "Formatly Table Caption")
             _clear_paragraph_format(paragraph)

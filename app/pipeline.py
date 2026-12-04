@@ -16,6 +16,7 @@ from app.template_loader import TemplateLoadError, load_template
 from app.formatting.toc import PdfTextProvider
 from app.diagnostics import log_job_exception
 from app.quality import release_gate, verify_integrity
+from app.layout_quality import verify_layout
 
 
 @dataclass
@@ -130,6 +131,12 @@ def run_job(input_path: str | Path, template_id: str,
                 "Document integrity verification found critical content loss.",
                 stage="integrity",
             )
+        layout = verify_layout(output_docx)
+        if not layout.passed:
+            raise FormatError(
+                "; ".join(layout.critical_failures),
+                stage="layout",
+            )
         warnings = list(formatted.warnings)
         pdf_path = None
         page_count = None
@@ -158,6 +165,7 @@ def run_job(input_path: str | Path, template_id: str,
         mark_stage("format")
         report = _report(formatted.structure, formatted)
         report["warnings"] = warnings
+        report["layout_quality"] = asdict(layout)
         if page_count is not None:
             report["pdf_page_count"] = page_count
         if pdf_path is not None:
