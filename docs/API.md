@@ -44,6 +44,8 @@ Send multipart form data with a `.docx` file, optional `template_id` (default `g
 
 TOC page-number passes use `TOC_PAGE_NUMBERS=auto` by default and convert the Word document to PDF twice through the existing locked LibreOffice profile; `TOC_PASS_TIMEOUT_SECONDS` caps each pass along with `PDF_EXPORT_TIMEOUT_SECONDS`. The final pass PDF is reused as the downloadable PDF when requested, so no additional conversion is needed. Set `TOC_PAGE_NUMBERS=off` to skip page calculation; Word fields remain available to update manually.
 
+`RELEASE_GATE=integrity` (the default) blocks a successful job only when the formatted Word package is missing/corrupt or original content fails integrity checks. Layout findings are warnings, not blockers. PDF export failures, including timeouts and memory exhaustion, also leave the Word output available when `outputs=both`; the report sets `pdf_status` to `failed`, includes a friendly `pdf_failure_reason`, and adds a warning. Set `RELEASE_GATE=off` to disable integrity release blocking.
+
 ```powershell
 $job = curl.exe -sS -F "file=@samples/messy/sample-b-fake-headings-bold-only.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" -F "template_id=general-academic" -F "outputs=both" http://127.0.0.1:8000/api/jobs | ConvertFrom-Json
 $job

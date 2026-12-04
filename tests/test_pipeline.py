@@ -8,6 +8,7 @@ from docx import Document
 
 from app.pipeline import PipelineError, run_job
 from app.export.pdf_export import PdfExportDiagnostics, PdfExportResult
+from app.layout_quality import LayoutResult
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,32 @@ def test_pipeline_reports_pdf_quality_and_original_page_count(tmp_path, monkeypa
     assert result.report["formatted_page_count"] == 9
     assert result.report["blank_page_count"] == 2
     assert any("2 blank pages" in warning for warning in result.report["warnings"])
+
+
+def test_pipeline_reports_layout_findings_without_blocking_docx(tmp_path, monkeypatch):
+    source = tmp_path / "input.docx"
+    document = Document()
+    document.add_paragraph("CHAPTER 1: INTRODUCTION", style="Heading 1")
+    document.add_paragraph("Report body text.")
+    document.save(source)
+    monkeypatch.setattr(
+        "app.pipeline.verify_layout",
+        lambda _path: LayoutResult(
+            False, ("A layout check could not be completed.",),
+            ("A heading may be stranded.",), 1, 1, 0, 0, 0,
+        ),
+    )
+
+    result = run_job(source, "general-academic", ["docx"], toc_mode="keep")
+
+    assert result.formatted_docx.is_file()
+    assert result.report["release_gate"]["passed"]
+    assert not result.report["layout_quality"]["passed"]
+    assert not result.report["layout_quality"]["critical_failures"]
+    assert any("layout check could not be completed" in warning
+               for warning in result.report["warnings"])
+    assert any("heading may be stranded" in warning
+               for warning in result.report["warnings"])
 
 
 def test_pipeline_rejects_unknown_template(tmp_path):

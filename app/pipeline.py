@@ -17,6 +17,7 @@ from app.formatting.toc import PdfTextProvider
 from app.diagnostics import log_job_exception
 from app.quality import release_gate, verify_integrity
 from app.layout_quality import verify_layout
+from app.config import settings
 
 
 @dataclass
@@ -126,20 +127,24 @@ def run_job(input_path: str | Path, template_id: str,
             lambda: export_docx(formatted.output_path, folder, original_name or source.name),
         )
         integrity = verify_integrity(source, output_docx)
-        if not integrity.passed:
+        if settings.release_gate == "integrity" and not integrity.passed:
             raise FormatError(
                 "Document integrity verification found critical content loss.",
                 stage="integrity",
             )
         layout = verify_layout(output_docx)
-        if not layout.passed:
-            raise FormatError(
-                "; ".join(layout.critical_failures),
-                stage="layout",
-            )
         warnings = list(formatted.warnings)
+        warnings.extend(layout.warnings)
+        warnings.extend(layout.critical_failures)
+        layout_report = asdict(layout)
+        layout_report["warnings"] = list(layout_report["warnings"]) + list(
+            layout_report["critical_failures"]
+        )
+        layout_report["critical_failures"] = []
         pdf_path = None
         page_count = None
+        pdf_status = "not_requested"
+        pdf_failure_reason = None
         if "pdf" in requested:
             mark_stage("pdf")
             if formatted.toc_pdf_path is not None and formatted.toc_pdf_path.is_file():
@@ -147,11 +152,13 @@ def run_job(input_path: str | Path, template_id: str,
                 import shutil
                 shutil.copy2(formatted.toc_pdf_path, pdf_path)
                 page_count = formatted.toc_pdf_page_count
+                pdf_status = "available"
             else:
                 try:
                     pdf_path, page_count = run_stage(
                         "pdf", lambda: export_pdf(output_docx, folder)
                     )
+                    pdf_status = "available"
                 except PdfExportError as exc:
                     log_job_exception(logging.getLogger("formatly.pipeline"), stage="pdf",
                                       job_id=actual_job_id, file_size=actual_size,
@@ -160,12 +167,15 @@ def run_job(input_path: str | Path, template_id: str,
                                                          Path(original_name).name if original_name else "",
                                                          Path(original_name).stem if original_name else ""]))
                     warnings.append(str(exc))
-                    if "pdf" in requested and "docx" in requested:
-                        raise FormatError(str(exc), stage="pdf") from exc
+                    pdf_status = "failed"
+                    pdf_failure_reason = str(exc)
         mark_stage("format")
         report = _report(formatted.structure, formatted)
         report["warnings"] = warnings
-        report["layout_quality"] = asdict(layout)
+        report["layout_quality"] = layout_report
+        report["pdf_status"] = pdf_status
+        if pdf_failure_reason:
+            report["pdf_failure_reason"] = pdf_failure_reason
         if page_count is not None:
             report["pdf_page_count"] = page_count
         if pdf_path is not None:
@@ -200,6 +210,7 @@ def run_job(input_path: str | Path, template_id: str,
             requested_outputs=tuple(requested),
             docx_path=output_docx,
             pdf_path=pdf_path,
+            mode=settings.release_gate,
             pdf_page_count=page_count,
             pdf_blank_page_count=blank_count if isinstance(blank_count, int) else None,
         )

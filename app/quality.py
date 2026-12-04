@@ -184,24 +184,29 @@ def release_gate(
     requested_outputs: tuple[str, ...],
     docx_path: Path,
     pdf_path: Path | None,
+    mode: str = "integrity",
     pdf_page_count: int | None = None,
     pdf_blank_page_count: int | None = None,
 ) -> ReleaseGateResult:
-    """Decide whether outputs may be marked successful."""
-    failures = list(integrity.critical_failures)
+    """Block only on integrity loss unless the gate is explicitly disabled."""
+    enforce_integrity = mode == "integrity"
+    failures = list(integrity.critical_failures) if enforce_integrity else []
     warnings = list(integrity.warnings)
 
     if not docx_path.is_file():
-        failures.append("DOCX output is missing.")
+        message = "DOCX output is missing."
+        (failures if enforce_integrity else warnings).append(message)
     if "docx" in requested_outputs:
         try:
             with ZipFile(docx_path) as archive:
                 if "word/document.xml" not in archive.namelist():
-                    failures.append("DOCX package has no word/document.xml.")
+                    message = "DOCX package has no word/document.xml."
+                    (failures if enforce_integrity else warnings).append(message)
         except (BadZipFile, OSError):
-            failures.append("DOCX package could not be opened.")
+            message = "DOCX package could not be opened."
+            (failures if enforce_integrity else warnings).append(message)
     if "pdf" in requested_outputs and (pdf_path is None or not pdf_path.is_file()):
-        failures.append("A requested PDF output is missing.")
+        warnings.append("A requested PDF output is unavailable; the Word file is still available.")
     if pdf_blank_page_count is not None and pdf_blank_page_count > 0:
         warnings.append(f"{pdf_blank_page_count} blank pages remain in the rendered PDF.")
 

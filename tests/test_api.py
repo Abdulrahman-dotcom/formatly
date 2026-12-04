@@ -126,13 +126,20 @@ def test_both_outputs_and_pdf_availability(client, pdf_available):
     assert job["report"]["pdf_page_count"] >= 1
 
 
-def test_pdf_failure_blocks_both_outputs(client, monkeypatch):
+def test_pdf_failure_keeps_docx_available_for_both_outputs(client, monkeypatch):
     missing_soffice = str(Path(settings.storage_dir) / "missing-soffice.exe")
     monkeypatch.setattr(settings, "soffice_path", missing_soffice)
     monkeypatch.setenv("SOFFICE_PATH", missing_soffice)
     response = upload(client, data={"outputs": "both"})
-    assert response.status_code == 422
-    assert response.json()["error"]["stage"] == "pdf"
+    assert response.status_code == 201
+    job = response.json()
+    assert "docx" in job["downloads"]
+    assert "pdf" not in job["downloads"]
+    assert job["report"]["pdf_status"] == "failed"
+    assert job["report"]["pdf_failure_reason"]
+    assert any("PDF export" in warning or "LibreOffice" in warning
+               for warning in job["report"]["warnings"])
+    assert client.get(job["downloads"]["docx"]).status_code == 200
 
 
 def test_validation_errors(client, monkeypatch):

@@ -59,7 +59,7 @@ def test_integrity_detects_missing_table_or_image(tmp_path):
     assert any("table loss" in failure for failure in result.critical_failures)
 
 
-def test_release_gate_blocks_missing_requested_pdf(tmp_path):
+def test_release_gate_warns_but_does_not_block_missing_requested_pdf(tmp_path):
     source = tmp_path / "source.docx"
     output = tmp_path / "output.docx"
     _make_doc(source, "Original")
@@ -73,5 +73,6 @@ def test_release_gate_blocks_missing_requested_pdf(tmp_path):
         pdf_path=None,
     )
 
-    assert not gate.passed
-    assert "A requested PDF output is missing." in gate.critical_failures
+    assert gate.passed
+    assert not gate.critical_failures
+    assert any("PDF output is unavailable" in warning for warning in gate.warnings)
