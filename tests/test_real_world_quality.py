@@ -10,6 +10,7 @@ from docx import Document
 from docx.oxml.ns import qn
 from pypdf import PdfReader
 
+from app.config import settings
 from app.export.pdf_export import pdf_drawn_image_count
 from app.pipeline import run_job
 
@@ -32,7 +33,9 @@ def _normalized_alphanumeric(text: str) -> str:
 
 
 @pytest.mark.skipif(not BENCHMARK.is_file(), reason="real-world benchmark DOCX is not present")
-def test_real_world_quality_pipeline_acceptance(tmp_path):
+def test_real_world_quality_pipeline_acceptance(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "quality_compare_original_pdf", True)
+    monkeypatch.setattr(settings, "job_time_budget_seconds", 600)
     source = tmp_path / "benchmark.docx"
     source.write_bytes(BENCHMARK.read_bytes())
     source_paragraphs = [

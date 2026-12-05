@@ -15,5 +15,9 @@ services:
         value: "10"
       - key: JOB_RETENTION_HOURS
         value: "24"
+      - key: QUALITY_COMPARE_ORIGINAL_PDF
+        value: "false"
+      - key: JOB_TIME_BUDGET_SECONDS
+        value: "120"
       - key: SOFFICE_PATH
         value: /usr/bin/soffice

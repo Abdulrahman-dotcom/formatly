@@ -26,6 +26,18 @@ def _float(name: str, default: float, minimum: float = 0.0) -> float:
         return default
 
 
+def _bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    normalized = value.strip().casefold()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 def _origins() -> list[str]:
     value = os.getenv("ALLOWED_ORIGINS", "").strip()
     if value == "*":
@@ -54,6 +66,10 @@ class Settings:
         os.getenv("RELEASE_GATE", "integrity").strip().casefold()
         if os.getenv("RELEASE_GATE", "integrity").strip().casefold() in {"integrity", "off"}
         else "integrity"))
+    quality_compare_original_pdf: bool = field(default_factory=lambda: _bool(
+        "QUALITY_COMPARE_ORIGINAL_PDF", False))
+    job_time_budget_seconds: int = field(default_factory=lambda: _int(
+        "JOB_TIME_BUDGET_SECONDS", 120, 0))
     pdf_conversion_retries: int = field(default_factory=lambda: _int("PDF_CONVERSION_RETRIES", 1, 0))
     lo_profile_cleanup_retries: int = field(default_factory=lambda: _int("LO_PROFILE_CLEANUP_RETRIES", 3, 1))
     lo_profile_cleanup_delay_seconds: float = field(default_factory=lambda: _float("LO_PROFILE_CLEANUP_DELAY_SECONDS", 0.25, 0))

@@ -16,6 +16,7 @@ from docx.text.paragraph import Paragraph
 
 from app.analysis.heading_detector import is_typed_page_entry
 from app.analysis.structure import DocumentStructure, Heading, Section
+from app.export.pdf_export import PdfExportResult
 from app.formatting.styles import ensure_style, safe_paragraph_style
 
 
@@ -583,17 +584,24 @@ def prepare_contents(document, template, structure: DocumentStructure,
 
 
 PdfTextProvider = Callable[[str], list[str]]
+PdfExporter = Callable[..., PdfExportResult]
 
 
-def default_pdf_text_provider(docx_path: str) -> list[str]:
+class _OptionalStepBudgetExceeded(Exception):
+    pass
+
+
+def default_pdf_text_provider(docx_path: str, *,
+                              pdf_exporter: PdfExporter | None = None) -> list[str]:
     from pypdf import PdfReader
     from app.config import settings
-    from app.export.pdf_export import export_pdf
+    if pdf_exporter is None:
+        from app.export.pdf_export import export_pdf
+        pdf_exporter = export_pdf
 
     timeout = min(settings.pdf_export_timeout_seconds, settings.toc_pass_timeout_seconds)
     source = Path(docx_path)
-    result = export_pdf(source, source.parent,
-                        timeout_seconds=timeout)
+    result = pdf_exporter(source, source.parent, timeout_seconds=timeout)
     reader = PdfReader(str(result.pdf_path))
     return [page.extract_text() or "" for page in reader.pages]
 
@@ -637,7 +645,10 @@ def _rebuild_field_pages(document, pages: list[FieldPage], template) -> None:
 
 
 def finalize_page_numbers(document, build: ContentsBuildResult, template, output_docx: Path,
-                          *, pdf_text_provider: PdfTextProvider | None = None) -> tuple[str, Path | None, int | None, list[str]]:
+                          *, pdf_text_provider: PdfTextProvider | None = None,
+                          pdf_exporter: PdfExporter | None = None,
+                          optional_step_allowed: Callable[[], bool] | None = None
+                          ) -> tuple[str, Path | None, int | None, list[str]]:
     """Run cached-result PDF passes; return status, reusable final PDF, pages, warnings."""
     from app.config import settings
     from app.export.pdf_export import find_soffice
@@ -651,6 +662,16 @@ def finalize_page_numbers(document, build: ContentsBuildResult, template, output
         return "off", None, None, warnings
     if not build.entries:
         return "computed", None, None, warnings
+    if optional_step_allowed is not None and not optional_step_allowed():
+        for entry in build.entries:
+            entry.page_number = "\u2013"
+        _rebuild_field_pages(document, build.field_pages, template)
+        set_update_fields(document)
+        warnings.append(
+            "TOC page-number computation was skipped because the job time budget was "
+            "exceeded. Word will update the fields when the document is opened."
+        )
+        return "pending-in-word", None, None, warnings
     if pdf_text_provider is None and find_soffice() is None:
         for entry in build.entries:
             entry.page_number = "\u2013"
@@ -659,16 +680,30 @@ def finalize_page_numbers(document, build: ContentsBuildResult, template, output
         warnings.append("Page numbers could not be calculated because LibreOffice is unavailable. Open the Word file and answer Yes to its update prompt to fill them in.")
         return "pending-in-word", None, None, warnings
 
-    provider = pdf_text_provider or default_pdf_text_provider
+    provider = pdf_text_provider or (
+        lambda path: default_pdf_text_provider(path, pdf_exporter=pdf_exporter)
+    )
     default_provider = pdf_text_provider is None
     work_dir = None
 
     def convert(round_number: int):
         assert work_dir is not None
+        if optional_step_allowed is not None and not optional_step_allowed():
+            raise _OptionalStepBudgetExceeded
         path = work_dir / f"toc-pass-{round_number}.docx"
         document.save(str(path))
         try:
             texts = provider(str(path))
+        except _OptionalStepBudgetExceeded:
+            for entry in build.entries:
+                entry.page_number = "\u2013"
+            _rebuild_field_pages(document, build.field_pages, template)
+            set_update_fields(document)
+            warnings.append(
+                "TOC page-number computation was skipped because the job time budget was "
+                "exceeded. Word will update the fields when the document is opened."
+            )
+            return "pending-in-word", None, None, warnings
         except Exception as exc:
             raise RuntimeError("contents page conversion failed") from exc
         pdf = path.with_suffix(".pdf") if default_provider else None

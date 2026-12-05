@@ -37,6 +37,19 @@ def test_settings_read_render_environment(monkeypatch):
     assert configured.max_concurrent_jobs == 1
 
 
+def test_settings_quality_comparison_and_job_budget(monkeypatch):
+    monkeypatch.delenv("QUALITY_COMPARE_ORIGINAL_PDF", raising=False)
+    monkeypatch.delenv("JOB_TIME_BUDGET_SECONDS", raising=False)
+    assert Settings().quality_compare_original_pdf is False
+    assert Settings().job_time_budget_seconds == 120
+
+    monkeypatch.setenv("QUALITY_COMPARE_ORIGINAL_PDF", "true")
+    monkeypatch.setenv("JOB_TIME_BUDGET_SECONDS", "45")
+    configured = Settings()
+    assert configured.quality_compare_original_pdf is True
+    assert configured.job_time_budget_seconds == 45
+
+
 def test_cors_preflight_and_download_header_exposure():
     application = FastAPI()
     main.configure_cors(application, ["https://example.netlify.app"])
@@ -131,6 +144,8 @@ def test_render_blueprint_has_free_docker_web_service_without_secrets():
     assert service["runtime"] == "docker"
     assert service["plan"] == "free"
     assert service["healthCheckPath"] == "/api/health"
+    environment = {item["key"]: item.get("value") for item in service["envVars"]}
+    assert environment["QUALITY_COMPARE_ORIGINAL_PDF"] == "false"
     for variable in service["envVars"]:
         if variable["key"] == "ALLOWED_ORIGINS":
             assert variable.get("sync") is False

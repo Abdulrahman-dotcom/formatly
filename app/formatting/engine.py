@@ -28,8 +28,9 @@ from app.formatting.styles import (apply_template_styles, ensure_style, safe_par
                                    set_run_font_name)
 from app.formatting.sections import apply_document_sections
 from app.formatting.front_matter import FrontMatterDetails, build_front_matter
-from app.formatting.toc import (ContentsBuildResult, PdfTextProvider, finalize_page_numbers,
-                                prepare_contents, remove_generated_entries)
+from app.formatting.toc import (ContentsBuildResult, PdfExporter, PdfTextProvider,
+                                finalize_page_numbers, prepare_contents,
+                                remove_generated_entries)
 from app.template_loader import TemplateLoadError, load_template
 
 
@@ -552,6 +553,8 @@ def _format_document_impl(input_path: str | Path, template_id: str,
                           output_path: str | Path | None = None, *, cover_mode: str = "keep",
                           details: FrontMatterDetails | None = None, toc_mode: str = "generate",
                           toc_pdf_text_provider: PdfTextProvider | None = None,
+                          toc_pdf_exporter: PdfExporter | None = None,
+                          optional_step_allowed: Callable[[], bool] | None = None,
                           stage_callback: Callable[[str], None] | None = None) -> FormatResult:
     """Format a new copy of a DOCX, leaving its input file untouched."""
     mark_stage = stage_callback or (lambda _stage: None)
@@ -833,6 +836,8 @@ def _format_document_impl(input_path: str | Path, template_id: str,
         status, toc_pdf_path, toc_pdf_page_count, toc_warnings = finalize_page_numbers(
             document, contents_result, template, destination,
             pdf_text_provider=toc_pdf_text_provider,
+            pdf_exporter=toc_pdf_exporter,
+            optional_step_allowed=optional_step_allowed,
         )
         counts.toc_page_numbers = status
         warnings.extend(toc_warnings)
@@ -848,6 +853,8 @@ def format_document(input_path: str | Path, template_id: str,
                     output_path: str | Path | None = None, *, cover_mode: str = "keep",
                     details: FrontMatterDetails | None = None, toc_mode: str = "generate",
                     toc_pdf_text_provider: PdfTextProvider | None = None,
+                    toc_pdf_exporter: PdfExporter | None = None,
+                    optional_step_allowed: Callable[[], bool] | None = None,
                     stage_callback: Callable[[str], None] | None = None) -> FormatResult:
     """Format a copy and attach the active stage to any processing failure."""
     current_stage = "read"
@@ -862,7 +869,10 @@ def format_document(input_path: str | Path, template_id: str,
         return _format_document_impl(
             input_path, template_id, output_path, cover_mode=cover_mode,
             details=details, toc_mode=toc_mode,
-            toc_pdf_text_provider=toc_pdf_text_provider, stage_callback=mark_stage,
+            toc_pdf_text_provider=toc_pdf_text_provider,
+            toc_pdf_exporter=toc_pdf_exporter,
+            optional_step_allowed=optional_step_allowed,
+            stage_callback=mark_stage,
         )
     except FormatError as exc:
         if exc.stage == current_stage:
