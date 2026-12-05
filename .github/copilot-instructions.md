@@ -28,3 +28,10 @@ Formatly is a free web app that takes an uploaded Word (.docx) project write-up 
 - After each finished task, update docs/PROGRESS.md with: what is done, what is half-finished, the next 3 tasks, decisions made, known issues, and the real test result with the date.
 - At the end of every reply, tell me exactly what I should run or open to verify.
 - If you are running low on context, stop at a clean point, update docs/PROGRESS.md, commit, and tell me.
+
+## Scope lock
+
+Do not start architecture work, new phases or new modules that the current prompt does not ask for.
+If you think one is needed, stop and ask me.
+Never commit with failing tests.
+Never push unless I say so.
